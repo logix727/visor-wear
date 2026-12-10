@@ -54,7 +54,9 @@ class VisorTileService : Material3TileService() {
         val storageSuffix = snap.storageFreeMb?.let { mb ->
             if (mb >= 1024L) " • ${"%.1f".format(mb / 1024.0)}G" else " • ${mb}M"
         }.orEmpty()
-        val metricsText = "G ${snap.battery?.let { "$it%" } ?: "--"} • C ${snap.caseBattery?.let { "$it%" } ?: "--"}$storageSuffix"
+        val batteryText = "Glasses ${snap.battery?.let { "$it%" } ?: "--"}${if (snap.charging) "⚡" else ""} • Case ${snap.caseBattery?.let { "$it%" } ?: "--"}"
+        // Batteries are the headline; the status (or the one thing to fix) goes underneath.
+        val metricsText = headerText + storageSuffix
 
         fun click(id: String) = ModifiersBuilders.Clickable.Builder()
             .setId(id)
@@ -85,7 +87,7 @@ class VisorTileService : Material3TileService() {
             timeline = timeline(
                 timelineEntry(
                     primaryLayout(
-                        titleSlot = { text(text = LayoutString(headerText)) },
+                        titleSlot = { text(text = LayoutString(batteryText)) },
                         labelForBottomSlot = { text(text = LayoutString(metricsText)) },
                         mainSlot = {
                             buttonGroup {

@@ -53,7 +53,13 @@ class FindTileService : Material3TileService() {
             timeline = timeline(
                 timelineEntry(
                     primaryLayout(
-                        titleSlot = { text(text = LayoutString("Find glasses")) },
+                        titleSlot = {
+                            text(
+                                text = LayoutString(
+                                    "Glasses ${snap.battery?.let { "$it%" } ?: "--"} • Case ${snap.caseBattery?.let { "$it%" } ?: "--"}",
+                                ),
+                            )
+                        },
                         labelForBottomSlot = { text(text = LayoutString(status)) },
                         mainSlot = {
                             buttonGroup {
