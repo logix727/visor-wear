@@ -113,6 +113,10 @@ private fun VisorWearScreen(activity: ComponentActivity, askNow: Boolean = false
     fun trigger(path: String, pendingText: String, payload: ByteArray = ByteArray(0)) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         busyMessage = pendingText
+        // Flip Live AI on the watch at once; the phone's state update confirms (or reverts) it.
+        if (path == WearPaths.CMD_LIVE_AI_START || path == WearPaths.CMD_LIVE_AI_STOP) {
+            WearStateStore.save(activity, WearStateStore.state.value.copy(liveAiActive = path == WearPaths.CMD_LIVE_AI_START))
+        }
         scope.launch {
             WearCommandSender.send(activity, path, payload)
                 .onSuccess { busyMessage = null }

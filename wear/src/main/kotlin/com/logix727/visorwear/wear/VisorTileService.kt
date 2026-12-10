@@ -41,6 +41,7 @@ class VisorTileService : Material3TileService() {
         val before = WearStateStore.load(this@VisorTileService)
         when (requestParams.currentState.lastClickableId) {
             ACTION_LIVE_AI -> if (before.liveAiActive || SetupHint.aiBlocker(before) == null) {
+                WearStateStore.save(this@VisorTileService, before.copy(liveAiActive = !before.liveAiActive))
                 WearCommandSender.send(this@VisorTileService, WearPaths.CMD_LIVE_AI_TOGGLE)
             }
             ACTION_PHOTO -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_PHOTO)
