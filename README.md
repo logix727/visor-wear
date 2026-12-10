@@ -4,27 +4,24 @@
 
 Built on the [Visor Development Kit (VDK)](https://github.com/macedonga/visor-kit) (`com.macedonga.visor:kit:0.1.3`) and the Wear OS Data Layer.
 
-## Features (Phase 1 — Built)
+## Features (Built — Pending Device Validation)
 - **Watch App (Material 3 Wear Compose):**
   - Live glasses & charging-case battery levels, link status (`connected` / `connecting` / `disconnected`), worn/folded/charging/recording badges.
-  - One-tap **Snap Photo**, **Record / Stop Video**, and **Sync** controls with haptic feedback.
-- **Wear OS Tile:**
-  - Swipe once from your watch face for quick glasses & case battery status, **Photo**, **Video**, and **Refresh** buttons.
-- **Watch Face Complication:**
-  - Displays live glasses battery percentage (`SHORT_TEXT` & `RANGED_VALUE` 0–100) directly on any Wear OS watch face.
-- **Phone Bridge (`:phone`):**
-  - Lightweight companion running on your Android phone that connects to Visor (`Scope.STATE`, `Scope.CAMERA`) and syncs status/commands with your watch.
+  - One-tap **Snap Photo**, **Record / Stop Video**, **Ring Glasses** (via `Scope.VOICE`), **Last Seen Map**, and **Refresh Status** controls with haptic feedback.
+  - Displays the latest Gemini assistant Q&A card synced via `Scope.CONVERSATIONS`.
+- **Wear OS Tile & Complication:**
+  - Swipe once from your watch face for connection status, glasses & case battery %, **Photo**, **Video**, and **Sync** buttons, plus a watch-face battery complication.
+- **Phone Monitor & Left-Behind Alerts (`:phone`):**
+  - Foreground monitor service (`VisorMonitorService`) that syncs status to Wear OS, records last-seen GPS (`FusedLocationProviderClient`) + posture on disconnect, supports a Home Safe Zone, and alerts both your **phone and watch** (high-priority notification + distinct watch vibration) if left behind.
 
 ## Planned Capabilities
-- **Complete Glanceable Tile (`v0.2.0`):** Add glasses **free storage** alongside glasses & case battery % and connection status on the watch Tile.
-- **Quick Wrist Triggers (`v0.2.0`):** Add one-tap **Start / Stop Live AI** alongside **Photo** and **Start / Stop Video** without touching the glasses or speaking a wake word.
-- **Left-Behind Alerts & Find My Glasses (`v0.2.0`):** Debounced disconnect alerts on both phone and watch (with Safe Zones), last-seen GPS map pin, and one-tap **Ring Glasses** chime.
-- **Enhanced Companion (`v0.3.0`):** Live wrist camera viewfinder, recent Gemini Q&A card, wrist voice prompts, and multi-pair switching.
+- **Free Storage Readout & Live AI Trigger (`v0.2.0`):** Add free storage readout (awaiting upstream `GlassesStatus` support in `visor-kit`) and one-tap **Start / Stop Live AI** wrist trigger without touching the glasses or speaking a wake word.
+- **Enhanced Companion (`v0.3.0`):** Live wrist camera viewfinder, wrist voice prompts, BLE hot/cold radar, and multi-pair switching.
 - **Optional Standalone Watch Mode (`v0.4.0`):** A lightweight LTE watch mode that imports an exported Visor encrypted backup (sharing existing glasses owner keys without re-pairing) and connects manually over BLE to route voice + vision to your AI provider over watch LTE when leaving the phone behind.
 
 ## Architecture
 - `:shared` — Shared Data Layer paths (`WearPaths`) and JSON-serialized `GlassesSnapshot`.
-- `:phone` — Android VDK bridge (`VisorBridgeService`, `PhoneMainActivity`).
+- `:phone` — Android VDK bridge & monitor (`VisorBridgeService`, `VisorMonitorService`, `PhoneMainActivity`).
 - `:wear` — Wear OS app (`WearMainActivity`), `VisorTileService`, `GlassesBatteryComplicationService`, `WearListenerService`.
 
 > **Important:** Both `:phone` and `:wear` use the exact same `applicationId` (`com.logix727.visorwear`) and must be signed with the same key so Wear OS Data Layer pairs them automatically.
@@ -47,7 +44,7 @@ Outputs:
    ```powershell
    adb install -r phone\build\outputs\apk\debug\phone-debug.apk
    ```
-2. Open **Visor Wear** on your phone and tap **Grant Visor Access** (`State` + `Camera`).
+2. Open **Visor Wear** on your phone, tap **Grant Visor Access** (`State`, `Camera`, `Voice`, `Conversations`), and tap **Start Monitor** for background sync & left-behind alerts.
 3. Enable Wireless Debugging on your watch, connect via `adb connect <watch-ip>:<port>`, and install the watch APK:
    ```powershell
    adb -s <watch-ip>:<port> install -r wear\build\outputs\apk\debug\wear-debug.apk

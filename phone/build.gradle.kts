@@ -35,6 +35,7 @@ dependencies {
     implementation(project(":shared"))
     implementation(libs.visor.kit)
     implementation(libs.play.services.wearable)
+    implementation(libs.play.services.location)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(platform(libs.androidx.compose.bom))

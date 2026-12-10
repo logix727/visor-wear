@@ -4,6 +4,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+private val sharedJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
 /**
  * Serializable snapshot of Visor + glasses state synced from :phone to :wear.
  */
@@ -21,18 +26,47 @@ data class GlassesSnapshot(
     val worn: Boolean = false,
     val folded: Boolean = false,
     val recording: Boolean = false,
+    val storageFreeMb: Long? = null,
+    val storageTotalMb: Long? = null,
+    val lastSeenLat: Double? = null,
+    val lastSeenLon: Double? = null,
+    val lastSeenAtMs: Long? = null,
+    val lastPosture: String? = null,
+    val lastAssistantQuestion: String? = null,
+    val lastAssistantAnswer: String? = null,
     val updatedAtMs: Long = 0L,
     val lastStatusMessage: String = "Waiting for phone sync",
 ) {
-    fun toJson(): String = json.encodeToString(this)
+    fun toJson(): String = sharedJson.encodeToString(this)
 
     companion object {
-        private val json = Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = true
-        }
-
         fun fromJson(raw: String): GlassesSnapshot =
-            runCatching { json.decodeFromString<GlassesSnapshot>(raw) }.getOrDefault(GlassesSnapshot())
+            runCatching { sharedJson.decodeFromString<GlassesSnapshot>(raw) }.getOrDefault(GlassesSnapshot())
+    }
+}
+
+/**
+ * Payload sent from :phone to :wear when the glasses stay disconnected beyond the left-behind debounce.
+ */
+@Serializable
+data class LeftBehindAlert(
+    val glassesName: String,
+    val posture: String,
+    val disconnectedAtMs: Long,
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val battery: Int? = null,
+) {
+    fun toJson(): String = sharedJson.encodeToString(this)
+
+    companion object {
+        fun fromJson(raw: String): LeftBehindAlert =
+            runCatching { sharedJson.decodeFromString<LeftBehindAlert>(raw) }.getOrDefault(
+                LeftBehindAlert(
+                    glassesName = "Visor Glasses",
+                    posture = "disconnected",
+                    disconnectedAtMs = System.currentTimeMillis(),
+                ),
+            )
     }
 }

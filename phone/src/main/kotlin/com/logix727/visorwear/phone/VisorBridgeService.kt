@@ -33,6 +33,7 @@ class VisorBridgeService : WearableListenerService() {
             VisorStatePublisher.publish(
                 this,
                 VisorStatePublisher.toSnapshot(
+                    context = this,
                     installed = false,
                     scopesGranted = false,
                     status = null,
@@ -48,9 +49,10 @@ class VisorBridgeService : WearableListenerService() {
             val scopes = visor.scopes()
             val hasState = Scope.STATE in scopes
             val hasCamera = Scope.CAMERA in scopes
+            val hasVoice = Scope.VOICE in scopes
 
             var status = if (hasState) withTimeout(5_000L) { visor.glasses.status.first() } else null
-            var resultMsg = when (path) {
+            val resultMsg = when (path) {
                 WearPaths.CMD_SYNC -> if (hasState) "Synced" else "Grant State scope in phone app"
                 WearPaths.CMD_PHOTO -> {
                     if (!hasCamera) {
@@ -87,6 +89,14 @@ class VisorBridgeService : WearableListenerService() {
                         "Recording started"
                     }
                 }
+                WearPaths.CMD_RING_GLASSES -> {
+                    if (!hasVoice) {
+                        "Grant Voice scope in phone app"
+                    } else {
+                        visor.voice.speak("Here are your glasses! Here are your glasses!")
+                        "Ringing glasses"
+                    }
+                }
                 else -> "Unknown command"
             }
 
@@ -97,6 +107,7 @@ class VisorBridgeService : WearableListenerService() {
             VisorStatePublisher.publish(
                 this,
                 VisorStatePublisher.toSnapshot(
+                    context = this,
                     installed = true,
                     scopesGranted = hasState && hasCamera,
                     status = status,
@@ -108,6 +119,7 @@ class VisorBridgeService : WearableListenerService() {
                 VisorStatePublisher.publish(
                     this,
                     VisorStatePublisher.toSnapshot(
+                        context = this,
                         installed = true,
                         scopesGranted = false,
                         status = null,

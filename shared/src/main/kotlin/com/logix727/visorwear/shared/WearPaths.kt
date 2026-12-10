@@ -12,4 +12,7 @@ object WearPaths {
     const val CMD_VIDEO_START = "/visor/cmd/video_start"
     const val CMD_VIDEO_STOP = "/visor/cmd/video_stop"
     const val CMD_SYNC = "/visor/cmd/sync"
+    const val CMD_RING_GLASSES = "/visor/cmd/ring_glasses"
+
+    const val ALERT_LEFT_BEHIND = "/visor/alert/left_behind"
 }

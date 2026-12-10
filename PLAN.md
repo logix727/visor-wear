@@ -10,12 +10,12 @@ All APIs, protocol constraints, and gaps below are grounded directly in [`macedo
 
 | Requested Capability | Target Phase | Current Status | Visor / VDK `0.1.3` API Status |
 |---|---|---|---|
-| **Glasses & case battery %, connection status** (`link`, worn, folded, charging, recording) | Phase 1 / 1.1A | **Built** (needs device test + tile polish) | **Supported in VDK `0.1.3`:** `Scope.STATE` → `Methods.GLASSES_STATUS` & `Topics.GLASSES_STATUS` (`GlassesStatus`). |
-| **Free storage on glasses** (`freeMb` / `totalMb`) | Phase 1.1A (`v0.2.0`) | **Planned** | **VDK gap:** Visor already decodes `DeviceState.storage: Storage(freeMb, totalMb)` internally in `core/connection/Status.kt` (`svc28`), but `GlassesStatus` in `visor-kit:0.1.3` does not expose it yet. Planned via opt-in `Scope.RAW` (`Topics.RAW_MESSAGES`, `service = 28`) fallback + upstream VDK PR. |
+| **Glasses & case battery %, connection status** (`link`, worn, folded, charging, recording) | Phase 1 / 1.1A | **Built** (needs device test) | **Supported in VDK `0.1.3`:** `Scope.STATE` → `Methods.GLASSES_STATUS` & `Topics.GLASSES_STATUS` (`GlassesStatus`). |
+| **Free storage on glasses** (`freeMb` / `totalMb`) | Phase 1.1A (`v0.2.0`) | **Blocked on upstream VDK** | **VDK gap:** Visor decodes `DeviceState.storage: Storage(freeMb, totalMb)` internally in `core/connection/Status.kt` (`svc28`), and `Topics.RAW_MESSAGES` is not exposed publicly on Android `Visor` in `visor-kit:0.1.3`. `GlassesSnapshot` + Tile/Watch UI already include `storageFreeMb`/`storageTotalMb` and await upstream VDK `GlassesStatus` support. |
 | **Quick wrist triggers — Photo & Start/Stop Video** | Phase 1 / 1.1B | **Built** (needs hardware smoke test) | **Supported in VDK `0.1.3`:** `Scope.CAMERA` → `Methods.CAMERA_PHOTO`, `Methods.CAMERA_VIDEO_START`, `Methods.CAMERA_VIDEO_STOP`. |
 | **Quick wrist trigger — Start/Stop Live AI** (no touching glasses or wake word) | Phase 1.1B (`v0.2.0`) | **Planned** | **VDK gap:** Not yet exposed in `visor-kit:0.1.3` (`Methods.kt`) or `DeveloperIntents.kt`. In Visor (`core/assistant/Assistant.kt` & `LiveAi.kt`), native Live AI is glasses-initiated (`ev289` `MODE_LIVE_AI` + `START_INTERACTION`). Planned with two tracks (see Phase 1.1B). |
-| **Left-behind alerts & built-in "Find My Glasses"** (phone + watch) | Phase 1.1C (`v0.2.0`) | **Planned** | **Supported in VDK `0.1.3`:** `Scope.STATE` disconnect tracking + phone `FusedLocationProviderClient` last-seen GPS pin + `Scope.VOICE` `Methods.VOICE_SPEAK` ("Ring Glasses"). Note: native **Google Find Hub / Find My Device** network enrollment is not possible in software because Ray-Ban Meta firmware lacks Google Fast Pair / FMDN. |
-| **Live wrist viewfinder & assistant history card** | Phase 1.5 (`v0.3.0`) | **Planned** | **Supported in VDK `0.1.3`:** `Feeds.CAMERA_LIVE` (`Scope.CAMERA`), `Methods.ASSISTANT_HISTORY` / `Topics.ASSISTANT_TURNS` (`Scope.CONVERSATIONS`), `Methods.VOICE_SPEAK` (`Scope.VOICE`), `Scope.PAIRS`. |
+| **Left-behind alerts & built-in "Find My Glasses"** (phone + watch) | Phase 1.1C (`v0.2.0`) | **Built** (needs hardware smoke test) | **Supported in VDK `0.1.3`:** `Scope.STATE` disconnect tracking + `play-services-location` last-seen GPS pin + `Scope.VOICE` `Methods.VOICE_SPEAK` ("Ring Glasses"). Note: native **Google Find Hub / Find My Device** network enrollment is not possible in software because Ray-Ban Meta firmware lacks Google Fast Pair / FMDN. |
+| **Live wrist viewfinder & assistant history card** | Phase 1.5 (`v0.3.0`) | **Partial** (Gemini Q&A card **Built**) | **Supported in VDK `0.1.3`:** `Topics.ASSISTANT_TURNS` (`Scope.CONVERSATIONS`) **wired**; `Feeds.CAMERA_LIVE` (`Scope.CAMERA`), `Methods.VOICE_SPEAK` (`Scope.VOICE`), and `Scope.PAIRS` planned next. |
 | **Optional Standalone Watch Mode (LTE watch, no phone nearby)** | Phase 2 (`v0.4.0`) | **Planned** | **Requires standalone module (`AGPL-3.0`) or clean-room client:** Import Visor's encrypted backup (`BackupCrypto.kt`) for zero-re-pairing owner keys + direct BLE/RFCOMM link + Gemini over Wear OS LTE. |
 
 ---
@@ -54,21 +54,13 @@ All APIs, protocol constraints, and gaps below are grounded directly in [`macedo
 **Goal:** Deliver every requested Tile readout (**glasses battery %**, **case battery %**, **connection status**, **free storage**) and all requested wrist triggers (**Photo**, **Start/Stop Video**, **Start/Stop Live AI**) without touching the glasses or speaking a wake word.
 
 #### 1.1A — Glanceable Tile & Status Upgrade
-- **Shared Model & Publisher:**
-  - Extend `shared/.../GlassesSnapshot.kt` with:
-    - `storageFreeMb: Long? = null`
-    - `storageTotalMb: Long? = null`
-    - `liveAiActive: Boolean = false`
-  - Update `phone/.../VisorStatePublisher.kt` to populate `storageFreeMb`, `storageTotalMb`, and `liveAiActive`.
-- **Free Storage Data Path (Two-Track):**
-  1. **Immediate Fallback (`Scope.RAW`):** Request optional `Scope.RAW` and subscribe to `Topics.RAW_MESSAGES` filtered to `service = 28` (`SVC_STATUS`) when Visor Developer Mode is enabled. Decode `DeviceState.storage` (`freeMb`, `totalMb`) using the same protobuf/wire field layout Visor parses in `core/connection/Status.kt`.
-  2. **Upstream Native Support (Preferred Long-Term):** Contribute/request optional `storageFreeMb: Long?` and `storageTotalMb: Long?` on `GlassesStatus` in `macedonga/visor-kit` (`protocol/.../Glasses.kt`) and `macedonga/visor` (`outside/KitRoutes.kt`, referencing [Discussion #168](https://github.com/macedonga/visor/discussions/168)), and prefer native fields automatically when `visor.supports(...)` / non-null values are present.
-- **Tile & Watch UI Redesign:**
-  - Update `wear/.../VisorTileService.kt` (ProtoLayout Material 3) to clearly display on a single glanceable card:
-    - **Connection status** pill/header (`Connected`, `Connecting`, or `Disconnected` + device name)
-    - **Glasses battery %** (with charging indicator) + **Case battery %** (when known/in case)
-    - **Free storage** (formatted cleanly, e.g., `18.4 GB free` or `—` if unavailable/ungranted)
-  - Update `wear/.../WearMainActivity.kt` to mirror the exact same metrics alongside worn/folded/recording badges.
+- **Shared Model & Publisher (Built):**
+  - `shared/.../GlassesSnapshot.kt` includes `storageFreeMb: Long? = null`, `storageTotalMb: Long? = null`, `lastSeenLat`, `lastSeenLon`, `lastSeenAtMs`, `lastPosture`, `lastAssistantQuestion`, `lastAssistantAnswer`.
+  - `wear/.../VisorTileService.kt` displays device name + connection badge (`Connected` / `Connecting` / `Offline`), glasses battery %, case battery %, and free storage (when provided).
+  - `wear/.../WearMainActivity.kt` displays the same metrics alongside worn/folded/recording badges.
+- **Free Storage Data Path (`visor-kit:0.1.3` Finding):**
+  - Verified against `macedonga/visor-kit:0.1.3`: `Topics.RAW_MESSAGES` / `Scope.RAW` are **not** exposed publicly on Android `Visor` (protocol/CLI/server only), so `:phone` cannot read `svc28` `DeviceState.storage` without upstream VDK exposure.
+  - **Next:** Contribute/request optional `storageFreeMb: Long?` and `storageTotalMb: Long?` on `GlassesStatus` in `macedonga/visor-kit` (`protocol/.../Glasses.kt`) and `macedonga/visor` (`outside/KitRoutes.kt`, referencing [Discussion #168](https://github.com/macedonga/visor/discussions/168)), then populate them in `VisorStatePublisher.kt`.
 
 #### 1.1B — Quick Wrist Triggers (Photo, Start/Stop Video, Start/Stop Live AI)
 - **Shared Paths & Commands:**
@@ -84,22 +76,19 @@ All APIs, protocol constraints, and gaps below are grounded directly in [`macedo
       2. Capture wearer utterances via `Topics.VOICE_TRANSCRIPTS` (`Scope.MICROPHONE`) or push-to-talk from the watch mic (`WearPaths`).
       3. Send frames + speech/audio to the user's Gemini Live / multimodal endpoint and speak responses back through the glasses via `Methods.VOICE_SPEAK` (`Scope.VOICE`) until stopped from the watch or phone.
 
-#### 1.1C — Left-Behind Alerts & Built-In "Find My Glasses"
-- **Shared Model & Paths:**
-  - Extend `shared/.../GlassesSnapshot.kt` with `lastSeenLat: Double? = null`, `lastSeenLon: Double? = null`, `lastSeenAtMs: Long? = null`, and `lastSeenAddress: String? = null`.
-  - Extend `shared/.../WearPaths.kt` with `ALERT_LEFT_BEHIND = "/visor/alert/left_behind"` and `CMD_RING_GLASSES = "/visor/cmd/ring_glasses"`.
-- **Smart Disconnect Detection (`:phone`):**
-  - Watch `GlassesStatus.link` transitions (`connected` → `disconnected`) with:
-    - **Configurable debounce (default 30–45 s)** to ignore brief Bluetooth blips and temporary BT pauses during Wi-Fi Direct media imports.
-    - **Optional Safe Zones** (trusted Wi-Fi SSIDs such as Home/Work or geofences) so setting the glasses down at home does not trigger false alerts.
-    - **Posture context** (`worn`, `folded`, `charging` / `caseBattery != null`) included in the notification body (e.g., *"Glasses disconnected 45s ago (in case)"* vs. *"left unfolded"*).
-    - **GPS snapshot:** Record the phone's location via `FusedLocationProviderClient` (with optional background location permission) at disconnect time.
-- **Dual Phone + Watch Alert:**
-  - Post a high-priority Android notification on `:phone` **and** send `WearPaths.ALERT_LEFT_BEHIND` to `:wear` to fire an immediate wrist notification with strong haptic vibration, timestamp, and one-tap **Open Map** and **Dismiss / Snooze** actions.
-- **Find Nearby Tools (Phone + Watch):**
-  - **Last-Seen Map Pin:** One-tap `geo:<lat>,<lon>` deep link into Google Maps from either the phone or watch.
-  - **Ring Glasses:** While connected over Bluetooth, tap **Ring Glasses** on phone or watch to call `Methods.VOICE_SPEAK` (`Scope.VOICE`) / play a loud alert chime through the glasses' speakers.
-  - **BLE Hot/Cold Proximity Radar (Optional):** Scan for the glasses' BLE advertisement via `BluetoothLeScanner` when returning to the last-seen pin to show live RSSI signal strength when the glasses are awake outside a closed case.
+#### 1.1C — Left-Behind Alerts & Built-In "Find My Glasses" (Built — Pending Device Test)
+- **Shared Model & Paths (Built):**
+  - `shared/.../GlassesSnapshot.kt` carries `lastSeenLat`, `lastSeenLon`, `lastSeenAtMs`, `lastPosture`, and `LeftBehindAlert`.
+  - `shared/.../WearPaths.kt` defines `ALERT_LEFT_BEHIND = "/visor/alert/left_behind"` and `CMD_RING_GLASSES = "/visor/cmd/ring_glasses"`.
+- **Smart Disconnect Detection (`:phone` — Built):**
+  - `VisorMonitorService.kt` (`dataSync` foreground service) watches `GlassesStatus.link` (`connected` → `disconnected`) with a **30 s debounce**, captures GPS via `FusedLocationProviderClient` (`play-services-location`), saves posture (`in case` / `folded` / `worn` / `unfolded`), and checks optional **Home Safe Zone** (`LeftBehindPrefs.kt`).
+- **Dual Phone + Watch Alert (Built):**
+  - `PhoneNotifications.kt` posts a high-priority phone notification with **Open Map** action, and `VisorStatePublisher.sendLeftBehindAlert()` triggers `WearListenerService.kt` → `WearNotifications.kt` to fire a watch notification + distinct pulse vibration pattern.
+  - Both alerts auto-clear when the glasses transition back to `connected`.
+- **Find Nearby Tools (Phone + Watch — Built):**
+  - **Last-Seen Map Pin:** One-tap `geo:<lat>,<lon>` Google Maps launch on both `PhoneMainActivity` and `WearMainActivity`.
+  - **Ring Glasses:** Calls `visor.voice.speak(...)` (`Scope.VOICE`) from either the phone or watch (`CMD_RING_GLASSES`).
+  - **BLE Hot/Cold Proximity Radar (Planned):** Optional `BluetoothLeScanner` RSSI meter when returning to awake glasses near the last-seen pin.
 - **Note on Google Find My Device (Find Hub):**
   - Ray-Ban Meta glasses firmware does not implement Google Fast Pair (GFPS) or Find My Device Network (FMDN Eddystone-EID) provisioning, so no third-party app (nor Meta's own app) can enroll the glasses directly in Google's Find Hub network.
   - For crowdsourced offline tracking while the glasses are inside a closed case, attach or slip a slim Find Hub tracker card/tag (e.g., Pebblebee Card Universal, Chipolo CARD Point, Moto Tag) with the charging case.
@@ -116,7 +105,7 @@ All APIs, protocol constraints, and gaps below are grounded directly in [`macedo
 **Goal:** Richer wrist feedback and multi-device convenience while paired through the phone.
 
 - **Throttled Live Wrist Viewfinder:** Stream downscaled 1–2 fps JPEG previews from `visor.camera.live()` (`Feeds.CAMERA_LIVE`) over Wear `ChannelClient` into `WearMainActivity` to frame shots before tapping Photo/Video.
-- **Recent Assistant Q&A Card:** Subscribe to `Topics.ASSISTANT_TURNS` / query `Methods.ASSISTANT_HISTORY` (`Scope.CONVERSATIONS`) and publish the latest turn to `WearPaths` so the wearer can glance at long Gemini answers, recipes, or translations on their wrist.
+- **Recent Assistant Q&A Card (Built — `VisorMonitorService` + `WearMainActivity`):** Subscribes to `visor.assistant.turns` (`Scope.CONVERSATIONS`) and renders the latest Gemini Q&A snippet on a watch card.
 - **Wrist Voice Prompt & TTS Announcement:** Add a Wear OS voice-input action that sends text straight to Gemini / `Methods.VOICE_SPEAK` (`Scope.VOICE`).
 - **Multi-Pair Switcher:** Allow switching active glasses from the watch using `Methods.GLASSES_PAIRS` and `Methods.GLASSES_SELECT` (`Scope.PAIRS`).
 

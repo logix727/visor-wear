@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.logix727.visorwear.shared.GlassesSnapshot
+import com.logix727.visorwear.shared.LeftBehindAlert
 import com.logix727.visorwear.shared.WearPaths
 import com.macedonga.visor.kit.protocol.GlassesStatus
 import kotlinx.coroutines.tasks.await
@@ -11,26 +12,36 @@ import kotlinx.coroutines.tasks.await
 internal object VisorStatePublisher {
 
     fun toSnapshot(
+        context: Context,
         installed: Boolean,
         scopesGranted: Boolean,
         status: GlassesStatus?,
         message: String,
-    ): GlassesSnapshot = GlassesSnapshot(
-        visorInstalled = installed,
-        visorScopesGranted = scopesGranted,
-        paired = status?.paired ?: false,
-        link = status?.link?.id ?: "disconnected",
-        model = status?.model,
-        name = status?.name,
-        battery = status?.battery,
-        caseBattery = status?.caseBattery,
-        charging = status?.charging == true,
-        worn = status?.worn == true,
-        folded = status?.folded == true,
-        recording = status?.recording == true,
-        updatedAtMs = System.currentTimeMillis(),
-        lastStatusMessage = message,
-    )
+    ): GlassesSnapshot {
+        val extras = LeftBehindPrefs.loadExtras(context)
+        return GlassesSnapshot(
+            visorInstalled = installed,
+            visorScopesGranted = scopesGranted,
+            paired = status?.paired ?: false,
+            link = status?.link?.id ?: "disconnected",
+            model = status?.model,
+            name = status?.name,
+            battery = status?.battery,
+            caseBattery = status?.caseBattery,
+            charging = status?.charging == true,
+            worn = status?.worn == true,
+            folded = status?.folded == true,
+            recording = status?.recording == true,
+            lastSeenLat = extras.lastSeenLat,
+            lastSeenLon = extras.lastSeenLon,
+            lastSeenAtMs = extras.lastSeenAtMs,
+            lastPosture = extras.lastPosture,
+            lastAssistantQuestion = extras.lastAssistantQuestion,
+            lastAssistantAnswer = extras.lastAssistantAnswer,
+            updatedAtMs = System.currentTimeMillis(),
+            lastStatusMessage = message,
+        )
+    }
 
     suspend fun publish(context: Context, snapshot: GlassesSnapshot) {
         val request = PutDataMapRequest.create(WearPaths.STATE_DATA_ITEM).apply {
@@ -38,5 +49,16 @@ internal object VisorStatePublisher {
             dataMap.putLong("ts", System.currentTimeMillis())
         }.asPutDataRequest().setUrgent()
         Wearable.getDataClient(context).putDataItem(request).await()
+    }
+
+    suspend fun sendLeftBehindAlert(context: Context, alert: LeftBehindAlert) {
+        val payload = alert.toJson().toByteArray(Charsets.UTF_8)
+        val nodes = Wearable.getNodeClient(context).connectedNodes.await()
+        val messageClient = Wearable.getMessageClient(context)
+        for (node in nodes) {
+            runCatching {
+                messageClient.sendMessage(node.id, WearPaths.ALERT_LEFT_BEHIND, payload).await()
+            }
+        }
     }
 }

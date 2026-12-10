@@ -32,8 +32,16 @@ class VisorTileService : Material3TileService() {
         }
 
         val snap = WearStateStore.load(this@VisorTileService)
-        val headerText = snap.name ?: "Visor Glasses"
-        val batteryText = "G ${snap.battery?.let { "$it%" } ?: "--"} • C ${snap.caseBattery?.let { "$it%" } ?: "--"}"
+        val linkBadge = when (snap.link) {
+            "connected" -> "Connected"
+            "connecting" -> "Connecting"
+            else -> "Offline"
+        }
+        val headerText = "${snap.name ?: "Visor"} • $linkBadge"
+        val storageSuffix = snap.storageFreeMb?.let { mb ->
+            if (mb >= 1024L) " • ${"%.1f".format(mb / 1024.0)}G" else " • ${mb}M"
+        }.orEmpty()
+        val metricsText = "G ${snap.battery?.let { "$it%" } ?: "--"} • C ${snap.caseBattery?.let { "$it%" } ?: "--"}$storageSuffix"
 
         val photoClick = ModifiersBuilders.Clickable.Builder()
             .setId(ACTION_PHOTO)
@@ -58,7 +66,7 @@ class VisorTileService : Material3TileService() {
                             text(text = LayoutString(headerText))
                         },
                         labelForBottomSlot = {
-                            text(text = LayoutString(batteryText))
+                            text(text = LayoutString(metricsText))
                         },
                         mainSlot = {
                             buttonGroup {

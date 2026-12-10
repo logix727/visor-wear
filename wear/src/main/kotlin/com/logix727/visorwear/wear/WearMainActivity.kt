@@ -1,8 +1,15 @@
 package com.logix727.visorwear.wear
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
@@ -62,7 +70,18 @@ private fun VisorWearScreen(activity: ComponentActivity) {
     val haptics = LocalHapticFeedback.current
     var busyMessage by remember { mutableStateOf<String?>(null) }
 
+    val askNotifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+
     LaunchedEffect(Unit) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
         runCatching {
             val items = Wearable.getDataClient(activity).dataItems.await()
             try {
@@ -131,11 +150,24 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                             }
+                            snap.storageFreeMb?.let { mb ->
+                                val freeLabel = if (mb >= 1024L) {
+                                    "${"%.1f".format(mb / 1024.0)} GB free"
+                                } else {
+                                    "$mb MB free"
+                                }
+                                Text(
+                                    text = freeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Text(
                                 text = buildString {
                                     append(snap.link)
                                     if (snap.recording) append(" • REC")
                                     else if (snap.worn) append(" • Worn")
+                                    else if (snap.folded) append(" • Folded")
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -173,6 +205,69 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                }
+
+                item {
+                    FilledTonalButton(
+                        onClick = { trigger(WearPaths.CMD_RING_GLASSES, "Ringing glasses...") },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Ring Glasses", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+
+                val lat = snap.lastSeenLat
+                val lon = snap.lastSeenLon
+                if (lat != null && lon != null) {
+                    item {
+                        FilledTonalButton(
+                            onClick = {
+                                val uri = Uri.parse("geo:$lat,$lon?q=$lat,$lon(Visor+Glasses)")
+                                runCatching {
+                                    activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                }.onFailure {
+                                    busyMessage = "No maps app on watch"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Last Seen Map", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+
+                if (!snap.lastAssistantAnswer.isNullOrBlank()) {
+                    item {
+                        Card(
+                            onClick = { trigger(WearPaths.CMD_SYNC, "Syncing...") },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.fillMaxWidth().padding(4.dp),
+                            ) {
+                                Text(
+                                    text = "Last Gemini Reply",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                if (!snap.lastAssistantQuestion.isNullOrBlank()) {
+                                    Text(
+                                        text = snap.lastAssistantQuestion.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    text = snap.lastAssistantAnswer.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
 
