@@ -295,14 +295,14 @@ class VisorMonitorService : Service() {
                 if (PhoneRuntimeState.liveAiActive.value) stopLiveAi(announce = true) else startLiveAi(v, held)
             WearPaths.CMD_LIVE_AI_START -> if (!PhoneRuntimeState.liveAiActive.value) startLiveAi(v, held)
             WearPaths.CMD_LIVE_AI_STOP -> stopLiveAi(announce = true)
-            WearPaths.CMD_ASK, WearPaths.CMD_ASK_VISION -> ask(v, held, String(payload, Charsets.UTF_8), path == WearPaths.CMD_ASK_VISION)
+            WearPaths.CMD_ASK, WearPaths.CMD_ASK_VISION -> ask(v, held, String(payload, Charsets.UTF_8).take(AiClient.MAX_QUESTION_CHARS), path == WearPaths.CMD_ASK_VISION)
             WearPaths.CMD_VIEWFINDER_START -> startViewfinder(v, held)
             WearPaths.CMD_VIEWFINDER_STOP -> stopViewfinder("Viewfinder stopped")
             WearPaths.CMD_SELECT_PAIR -> {
                 if (Scope.PAIRS !in held) {
                     publish("Grant Pairs scope in phone app")
                 } else {
-                    val serial = String(payload, Charsets.UTF_8)
+                    val serial = String(payload, Charsets.UTF_8).take(64)
                     runCatching { v.glasses.select(serial) }
                         .onSuccess { publish("Switched to ${it.name ?: serial}") }
                         .onFailure { publish("Switch failed: ${it.message}") }
@@ -441,6 +441,7 @@ class VisorMonitorService : Service() {
 
         fun start(context: Context, fromBackground: Boolean = false) {
             LeftBehindPrefs.setMonitorEnabled(context, true)
+            if (!fromBackground) LeftBehindPrefs.setMonitorPaused(context, false)
             val intent = Intent(context, VisorMonitorService::class.java)
                 .putExtra(EXTRA_FROM_BACKGROUND, fromBackground)
             context.startForegroundService(intent)
@@ -457,6 +458,7 @@ class VisorMonitorService : Service() {
         }
 
         fun stop(context: Context) {
+            LeftBehindPrefs.setMonitorPaused(context, true)
             context.startService(Intent(context, VisorMonitorService::class.java).setAction(ACTION_STOP))
         }
     }

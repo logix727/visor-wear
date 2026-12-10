@@ -55,7 +55,7 @@ import kotlinx.coroutines.withContext
 class StandaloneActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { StandaloneScreen(this) } }
+        setContent { VisorWatchTheme { StandaloneScreen(this) } }
     }
 }
 

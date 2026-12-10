@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
@@ -47,6 +49,7 @@ import androidx.wear.compose.material3.TimeText
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import com.logix727.visorwear.shared.GlassesSnapshot
+import com.logix727.visorwear.shared.SetupHint
 import com.logix727.visorwear.shared.WearPaths
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -55,11 +58,7 @@ class WearMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WearStateStore.load(this)
-        setContent {
-            MaterialTheme {
-                VisorWearScreen(this)
-            }
-        }
+        setContent { VisorWatchTheme { VisorWearScreen(this) } }
     }
 }
 
@@ -70,35 +69,32 @@ private fun VisorWearScreen(activity: ComponentActivity) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var busyMessage by remember { mutableStateOf<String?>(null) }
+    var showMore by remember { mutableStateOf(false) }
 
-    val askNotifPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { }
+    val askNotifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     LaunchedEffect(Unit) {
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             askNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-
         runCatching {
             val items = Wearable.getDataClient(activity).dataItems.await()
             try {
                 for (item in items) {
                     if (item.uri.path == WearPaths.STATE_DATA_ITEM) {
                         val raw = DataMapItem.fromDataItem(item).dataMap.getString(WearPaths.STATE_JSON_KEY)
-                        if (!raw.isNullOrBlank()) {
-                            WearStateStore.save(activity, GlassesSnapshot.fromJson(raw))
-                        }
+                        if (!raw.isNullOrBlank()) WearStateStore.save(activity, GlassesSnapshot.fromJson(raw))
                     }
                 }
             } finally {
                 items.release()
             }
         }
+        // Also tells the phone the watch app exists (ticks "Watch app" in phone setup).
         WearCommandSender.send(activity, WearPaths.CMD_SYNC)
+            .onFailure { busyMessage = "Phone not connected" }
     }
 
     fun trigger(path: String, pendingText: String, payload: ByteArray = ByteArray(0)) {
@@ -107,24 +103,29 @@ private fun VisorWearScreen(activity: ComponentActivity) {
         scope.launch {
             WearCommandSender.send(activity, path, payload)
                 .onSuccess { busyMessage = null }
-                .onFailure { busyMessage = it.message ?: "Phone unreachable" }
+                .onFailure { busyMessage = "Phone not connected" }
         }
     }
 
-    // Wrist prompt: dictate on the watch, answered by the phone's AI and spoken on the glasses.
+    /** Runs an AI action, or says in plain words what is missing. */
+    fun aiAction(action: () -> Unit) {
+        val blocker = SetupHint.aiBlocker(snap)
+        if (blocker != null) busyMessage = blocker else action()
+    }
+
     var askWithVision by remember { mutableStateOf(false) }
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!text.isNullOrBlank()) {
             trigger(
                 if (askWithVision) WearPaths.CMD_ASK_VISION else WearPaths.CMD_ASK,
-                "Asking: $text",
+                "“$text”",
                 text.toByteArray(Charsets.UTF_8),
             )
         }
     }
 
-    fun dictate(vision: Boolean) {
+    fun dictate(vision: Boolean) = aiAction {
         askWithVision = vision
         runCatching {
             speech.launch(
@@ -132,8 +133,10 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(RecognizerIntent.EXTRA_PROMPT, if (vision) "Ask about what you see" else "Ask anything"),
             )
-        }.onFailure { busyMessage = "No speech input on watch" }
+        }.onFailure { busyMessage = "No speech input on this watch" }
     }
+
+    val hint = SetupHint.of(snap)
 
     AppScaffold(timeText = { TimeText() }) {
         ScreenScaffold(scrollState = listState) { contentPadding ->
@@ -148,257 +151,148 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                // Status: name, batteries, and the one thing in the way (if any).
                 item {
-                    Card(
-                        onClick = { trigger(WearPaths.CMD_SYNC, "Syncing...") },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.fillMaxWidth().padding(4.dp),
-                        ) {
-                            Text(
-                                text = snap.name ?: "Visor Glasses",
-                                style = MaterialTheme.typography.titleMedium,
-                                textAlign = TextAlign.Center,
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.padding(top = 4.dp),
-                            ) {
-                                Text(
-                                    text = "Glasses ${snap.battery?.let { "$it%" } ?: "--"}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                                Text(
-                                    text = "Case ${snap.caseBattery?.let { "$it%" } ?: "--"}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            }
-                            snap.storageFreeMb?.let { mb ->
-                                val freeLabel = if (mb >= 1024L) {
-                                    "${"%.1f".format(mb / 1024.0)} GB free"
-                                } else {
-                                    "$mb MB free"
-                                }
-                                Text(
-                                    text = freeLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                    Card(onClick = { trigger(WearPaths.CMD_SYNC, "Refreshing…") }, modifier = Modifier.fillMaxWidth()) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            Text(snap.name ?: "Glasses", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 2.dp)) {
+                                Text("👓 ${snap.battery?.let { "$it%" } ?: "--"}", style = MaterialTheme.typography.labelMedium)
+                                Text("Case ${snap.caseBattery?.let { "$it%" } ?: "--"}", style = MaterialTheme.typography.labelMedium)
                             }
                             Text(
-                                text = buildString {
-                                    append(snap.link)
-                                    if (snap.recording) append(" • REC")
-                                    else if (snap.worn) append(" • Worn")
-                                    else if (snap.folded) append(" • Folded")
+                                text = busyMessage ?: hint ?: when {
+                                    snap.liveAiActive -> "Live AI listening — just talk"
+                                    snap.recording -> "Recording"
+                                    else -> "Ready"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (hint != null && busyMessage == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
 
-                item {
-                    Button(
-                        onClick = { trigger(WearPaths.CMD_PHOTO, "Snapping photo...") },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Snap Photo", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-
+                // The four things you actually use.
                 item {
                     Button(
                         onClick = {
-                            trigger(
-                                WearPaths.CMD_VIDEO_TOGGLE,
-                                if (snap.recording) "Stopping video..." else "Starting video...",
-                            )
+                            if (snap.liveAiActive) trigger(WearPaths.CMD_LIVE_AI_STOP, "Stopping Live AI…")
+                            else aiAction { trigger(WearPaths.CMD_LIVE_AI_START, "Starting Live AI…") }
                         },
-                        colors = if (snap.recording) {
-                            ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                        } else {
-                            ButtonDefaults.filledTonalButtonColors()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = if (snap.recording) "Stop Video" else "Record Video",
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                        colors = if (snap.liveAiActive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
+                        else ButtonDefaults.buttonColors(),
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                    ) { CenteredLabel(if (snap.liveAiActive) "Stop Live AI" else "Live AI") }
                 }
-
                 item {
-                    Button(
-                        onClick = {
-                            trigger(
-                                WearPaths.CMD_LIVE_AI_TOGGLE,
-                                if (snap.liveAiActive) "Stopping Live AI..." else "Starting Live AI...",
-                            )
-                        },
-                        colors = if (snap.liveAiActive) {
-                            ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
-                        } else {
-                            ButtonDefaults.filledTonalButtonColors()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = if (snap.liveAiActive) "Stop Live AI" else "Start Live AI",
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = { trigger(WearPaths.CMD_PHOTO, "Photo…") },
+                            modifier = Modifier.weight(1f),
+                        ) { CenteredLabel("Photo") }
+                        FilledTonalButton(
+                            onClick = { trigger(WearPaths.CMD_VIDEO_TOGGLE, if (snap.recording) "Stopping…" else "Recording…") },
+                            colors = if (snap.recording) ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.error)
+                            else ButtonDefaults.filledTonalButtonColors(),
+                            modifier = Modifier.weight(1f),
+                        ) { CenteredLabel(if (snap.recording) "Stop" else "Video") }
                     }
                 }
-
                 item {
                     FilledTonalButton(onClick = { dictate(vision = false) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Ask (voice)", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        CenteredLabel("Ask")
                     }
                 }
+
+                lastReplyCard(snap) { trigger(WearPaths.CMD_SYNC, "Refreshing…") }
 
                 item {
-                    FilledTonalButton(onClick = { dictate(vision = true) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Ask About View", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    FilledTonalButton(onClick = { showMore = !showMore }, modifier = Modifier.fillMaxWidth()) {
+                        CenteredLabel(if (showMore) "Less" else "More")
                     }
                 }
 
-                item {
-                    FilledTonalButton(
-                        onClick = { activity.startActivity(Intent(activity, ViewfinderActivity::class.java)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Viewfinder", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-
-                if (snap.pairs.size > 1) {
+                if (showMore) {
                     item {
-                        Text(
-                            "Switch glasses",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        FilledTonalButton(onClick = { dictate(vision = true) }, modifier = Modifier.fillMaxWidth()) {
+                            CenteredLabel("Ask about what I see")
+                        }
                     }
-                    snap.pairs.forEach { pair ->
+                    item {
+                        FilledTonalButton(
+                            onClick = { activity.startActivity(Intent(activity, ViewfinderActivity::class.java)) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { CenteredLabel("Viewfinder") }
+                    }
+                    item {
+                        FilledTonalButton(
+                            onClick = { trigger(WearPaths.CMD_RING_GLASSES, "Ringing glasses…") },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { CenteredLabel("Ring glasses") }
+                    }
+                    val lat = snap.lastSeenLat
+                    val lon = snap.lastSeenLon
+                    if (lat != null && lon != null) {
                         item {
                             FilledTonalButton(
                                 onClick = {
-                                    if (!pair.active) {
-                                        trigger(WearPaths.CMD_SELECT_PAIR, "Switching...", pair.serial.toByteArray(Charsets.UTF_8))
-                                    }
+                                    runCatching {
+                                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lon?q=$lat,$lon(Glasses)")))
+                                    }.onFailure { busyMessage = "No maps app on watch" }
                                 },
-                                colors = if (pair.active) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                                 modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = (pair.name ?: pair.serial) + (pair.battery?.let { " $it%" } ?: "") +
-                                        if (pair.active) " ✓" else "",
-                                    textAlign = TextAlign.Center,
+                            ) { CenteredLabel("Where I left them") }
+                        }
+                    }
+                    if (snap.pairs.size > 1) {
+                        snap.pairs.forEach { pair ->
+                            item {
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (!pair.active) trigger(WearPaths.CMD_SELECT_PAIR, "Switching…", pair.serial.toByteArray(Charsets.UTF_8))
+                                    },
+                                    colors = if (pair.active) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                                     modifier = Modifier.fillMaxWidth(),
-                                )
+                                ) { CenteredLabel((pair.name ?: pair.serial) + if (pair.active) " ✓" else "") }
                             }
                         }
                     }
-                }
-
-                item {
-                    FilledTonalButton(
-                        onClick = { trigger(WearPaths.CMD_RING_GLASSES, "Ringing glasses...") },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Ring Glasses", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-
-                val lat = snap.lastSeenLat
-                val lon = snap.lastSeenLon
-                if (lat != null && lon != null) {
                     item {
                         FilledTonalButton(
-                            onClick = {
-                                val uri = Uri.parse("geo:$lat,$lon?q=$lat,$lon(Visor+Glasses)")
-                                runCatching {
-                                    activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                }.onFailure {
-                                    busyMessage = "No maps app on watch"
-                                }
-                            },
+                            onClick = { activity.startActivity(Intent(activity, StandaloneActivity::class.java)) },
                             modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Last Seen Map", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                        }
+                        ) { CenteredLabel("No phone? (LTE)") }
                     }
                 }
+            }
+        }
+    }
+}
 
-                if (!snap.lastAssistantAnswer.isNullOrBlank()) {
-                    item {
-                        Card(
-                            onClick = { trigger(WearPaths.CMD_SYNC, "Syncing...") },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier.fillMaxWidth().padding(4.dp),
-                            ) {
-                                Text(
-                                    text = "Last Gemini Reply",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                if (!snap.lastAssistantQuestion.isNullOrBlank()) {
-                                    Text(
-                                        text = snap.lastAssistantQuestion.orEmpty(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Text(
-                                    text = snap.lastAssistantAnswer.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
+@Composable
+private fun CenteredLabel(text: String) {
+    Text(text, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
 
-                item {
-                    FilledTonalButton(
-                        onClick = { activity.startActivity(Intent(activity, StandaloneActivity::class.java)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Standalone (LTE)", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-
-                item {
-                    FilledTonalButton(
-                        onClick = { trigger(WearPaths.CMD_SYNC, "Syncing...") },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Refresh Status", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-
-                item {
+private fun ScalingLazyListScope.lastReplyCard(snap: GlassesSnapshot, onClick: () -> Unit) {
+    if (snap.lastAssistantAnswer.isNullOrBlank()) return
+    item {
+        Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                if (!snap.lastAssistantQuestion.isNullOrBlank()) {
                     Text(
-                        text = busyMessage ?: snap.lastStatusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        snap.lastAssistantQuestion.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Text(snap.lastAssistantAnswer.orEmpty(), style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
             }
         }
     }

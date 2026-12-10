@@ -40,7 +40,7 @@ class ViewfinderActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContent { MaterialTheme { ViewfinderScreen(this) } }
+        setContent { VisorWatchTheme { ViewfinderScreen(this) } }
     }
 
     override fun onStart() {

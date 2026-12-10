@@ -2,6 +2,7 @@ package com.logix727.visorwear.phone
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -10,10 +11,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,13 +30,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,11 +51,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.wearable.Wearable
+import com.logix727.visorwear.shared.AiConfig
+import com.logix727.visorwear.shared.AiPresets
 import com.logix727.visorwear.shared.InvalidBackupException
+import com.logix727.visorwear.shared.StandaloneProfile
 import com.logix727.visorwear.shared.VisorBackup
 import com.logix727.visorwear.shared.WearPaths
 import com.logix727.visorwear.shared.WrongPassphraseException
@@ -68,11 +78,12 @@ import kotlinx.coroutines.withTimeout
 
 class PhoneMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            VisorWearTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    PhoneBridgeScreen(this)
+                    PhoneScreen(this)
                 }
             }
         }
@@ -83,6 +94,33 @@ private val REQUIRED_SCOPES = setOf(Scope.STATE, Scope.CAMERA)
 private val REQUESTED_SCOPES = setOf(
     Scope.STATE, Scope.CAMERA, Scope.VOICE, Scope.CONVERSATIONS, Scope.MICROPHONE, Scope.PAIRS,
 )
+private const val VISOR_RELEASES = "https://github.com/macedonga/visor/releases/latest"
+
+private fun Context.granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+/** Runtime permissions the monitor needs; requested together in one go. */
+private fun monitorPermissions(): Array<String> = buildList {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+    add(Manifest.permission.ACCESS_FINE_LOCATION)
+    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+}.toTypedArray()
+
+/**
+ * Sends the AI settings to the watch so standalone (LTE) mode works without any extra step.
+ * Glasses owner keys are deliberately NOT sent until the direct BLE link (v0.6) needs them.
+ */
+private suspend fun pushProfileToWatch(context: Context, ai: AiConfig): Boolean {
+    if (!ai.isUsable) return false
+    val base = AssistantPrefs.loadProfile(context) ?: StandaloneProfile()
+    val profile = base.copy(
+        ai = ai,
+        identities = base.identities.map { it.copy(privateKeyPemB64 = "", devicePublicKeyB64 = null) }, // never sent
+        importedAtMs = System.currentTimeMillis(),
+    )
+    return runCatching {
+        VisorStatePublisher.sendToWatches(context, WearPaths.STANDALONE_PROFILE, profile.toJson().toByteArray())
+    }.getOrDefault(0) > 0
+}
 
 @Composable
 private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -95,7 +133,24 @@ private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Un
 }
 
 @Composable
-private fun PhoneBridgeScreen(activity: ComponentActivity) {
+private fun CheckRow(done: Boolean, label: String, hint: String?) {
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            if (done) "✓" else "○",
+            color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+        )
+        Column {
+            Text(label, fontWeight = if (done) FontWeight.Normal else FontWeight.SemiBold)
+            if (!done && hint != null) {
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneScreen(activity: ComponentActivity) {
     val scope = rememberCoroutineScope()
     val installed = remember { Visor.isInstalled(activity) }
     val monitorRunning by VisorMonitorService.running.collectAsState()
@@ -106,32 +161,92 @@ private fun PhoneBridgeScreen(activity: ComponentActivity) {
     var heldScopes by remember { mutableStateOf<Set<Scope>>(emptySet()) }
     var status by remember { mutableStateOf<GlassesStatus?>(null) }
     var watchNodes by remember { mutableStateOf<List<String>>(emptyList()) }
-    var message by remember { mutableStateOf(if (installed) "Connecting to Visor..." else "Visor is not installed") }
+    var watchSeen by remember { mutableStateOf(LeftBehindPrefs.watchSeenAtMs(activity) != null) }
+    var message by remember { mutableStateOf<String?>(null) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
+    var settingUp by remember { mutableStateOf(false) }
 
     var alertsEnabled by remember { mutableStateOf(LeftBehindPrefs.isAlertsEnabled(activity)) }
     var safeZone by remember { mutableStateOf(LeftBehindPrefs.getSafeZone(activity)) }
     var extras by remember { mutableStateOf(LeftBehindPrefs.loadExtras(activity)) }
 
     var ai by remember { mutableStateOf(AssistantPrefs.load(activity)) }
+    var aiSaved by remember { mutableStateOf(ai.isUsable) }
+    var showAiEditor by remember { mutableStateOf(!ai.isUsable) }
+    var showBackupImport by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
     var passphrase by remember { mutableStateOf("") }
-    var profileSummary by remember {
-        mutableStateOf(AssistantPrefs.loadProfile(activity)?.let { "Backup imported: ${it.identities.size} glasses identity(s)" })
-    }
 
     var radarJob by remember { mutableStateOf<Job?>(null) }
     var radarText by remember { mutableStateOf<String?>(null) }
 
-    val askScopes = rememberLauncherForActivityResult(RequestScopes()) { granted ->
-        heldScopes = granted
-        refreshTrigger++
-    }
+    val scopesOk = REQUESTED_SCOPES.all { it in heldScopes }
+    val minimumOk = REQUIRED_SCOPES.all { it in heldScopes }
+    val watchOk = watchNodes.isNotEmpty() && watchSeen
+    val allDone = installed && scopesOk && monitorRunning && aiSaved && watchOk
 
+    fun openUrl(url: String) = runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+
+    // Step 3 of setup: start the always-on monitor (permissions are optional — it runs without them).
     val askMonitorPermissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         VisorMonitorService.start(activity)
-        message = "Background monitor started"
+        settingUp = false
+        refreshTrigger++
+    }
+
+    fun startMonitorWithPermissions() {
+        val missing = monitorPermissions().filterNot { activity.granted(it) }
+        if (missing.isEmpty()) {
+            VisorMonitorService.start(activity)
+            settingUp = false
+        } else {
+            askMonitorPermissions.launch(missing.toTypedArray())
+        }
+    }
+
+    // Step 2 of setup: Visor scopes, then continue straight into the monitor step.
+    val askScopes = rememberLauncherForActivityResult(RequestScopes()) { granted ->
+        heldScopes = granted
+        refreshTrigger++
+        if (settingUp && REQUIRED_SCOPES.all { it in granted }) startMonitorWithPermissions() else settingUp = false
+    }
+
+    /** The single "Set up" button: does whatever is still missing, in order. */
+    fun runSetup() {
+        when {
+            !installed -> openUrl(VISOR_RELEASES)
+            !scopesOk -> {
+                settingUp = true
+                askScopes.launch(REQUESTED_SCOPES)
+            }
+            !monitorRunning -> {
+                settingUp = true
+                startMonitorWithPermissions()
+            }
+            !aiSaved -> showAiEditor = true
+            else -> message = "Open Visor on the watch once (Play Store → \"Apps on your phone\" or adb)"
+        }
+    }
+
+    fun saveAi(config: AiConfig) {
+        ai = config
+        AssistantPrefs.save(activity, config)
+        aiSaved = config.isUsable
+        if (config.isUsable) {
+            showAiEditor = false
+            scope.launch {
+                val sent = pushProfileToWatch(activity, config)
+                message = if (sent) "AI ready — also copied to the watch" else "AI ready"
+                VisorStatePublisher.publish(
+                    activity,
+                    VisorStatePublisher.toSnapshot(activity, installed, minimumOk, status, "AI ready"),
+                )
+            }
+        } else {
+            message = "Paste an API key first"
+        }
     }
 
     fun saveSafeZoneHere() {
@@ -143,18 +258,16 @@ private fun PhoneBridgeScreen(activity: ComponentActivity) {
             if (loc != null) {
                 LeftBehindPrefs.setSafeZone(activity, loc.latitude, loc.longitude)
                 safeZone = loc.latitude to loc.longitude
-                message = "Home Safe Zone saved"
+                message = "Home saved — no alerts here"
             } else {
-                message = "Location unavailable yet — open Maps once and retry"
+                message = "Location not ready yet — open Maps once and try again"
             }
         }
     }
 
     val askLocationForSafeZone = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        if (result.values.any { it }) saveSafeZoneHere() else message = "Location permission denied"
-    }
+    ) { result -> if (result.values.any { it }) saveSafeZoneHere() else message = "Location permission denied" }
 
     fun startRadar() {
         radarJob?.cancel()
@@ -167,7 +280,7 @@ private fun PhoneBridgeScreen(activity: ComponentActivity) {
                     best = if (prev == null || hit.address == prev.address || hit.rssi > prev.rssi ||
                         System.currentTimeMillis() - prev.atMs > 4_000
                     ) hit else prev
-                    best?.let { radarText = "${it.name}: ${it.rssi} dBm\n${it.heat}" }
+                    best?.let { radarText = "${it.heat}\n${it.name} • ${it.rssi} dBm" }
                 }
             }.onFailure { radarText = "Radar: ${it.message}" }
         }
@@ -175,92 +288,83 @@ private fun PhoneBridgeScreen(activity: ComponentActivity) {
 
     val askBluetooth = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        if (result.values.all { it }) startRadar() else radarText = "Bluetooth permission denied"
-    }
+    ) { result -> if (result.values.all { it }) startRadar() else radarText = "Bluetooth permission denied" }
 
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            message = "Opening backup… (takes a few seconds)"
+            message = "Opening backup…"
             val pass = passphrase.toCharArray()
             runCatching {
                 withContext(Dispatchers.Default) {
-                    val raw = activity.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-                        ?: error("Could not read file")
+                    val raw = activity.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            require(out.size() <= MAX_BACKUP_BYTES) { "File too large to be a Visor backup" }
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    } ?: error("Could not read file")
                     VisorBackup.toProfile(VisorBackup.open(raw, pass))
                 }
-            }.onSuccess { profile ->
+            }.onSuccess { imported ->
+                // Keep only what we use: Visor already holds the glasses owner keys, so don't copy them.
+                val profile = imported.copy(
+                    identities = imported.identities.map { it.copy(privateKeyPemB64 = "", devicePublicKeyB64 = null) },
+                )
                 AssistantPrefs.saveProfile(activity, profile)
-                if (profile.ai.apiKey.isNotBlank()) {
-                    ai = profile.ai
-                    AssistantPrefs.save(activity, profile.ai)
-                }
                 passphrase = ""
-                profileSummary = "Backup imported: ${profile.identities.size} glasses identity(s), AI ${profile.ai.provider}/${profile.ai.model}" +
-                    if (profile.ai.apiKey.isBlank()) " (no API key — export the backup with keys)" else ""
-                message = "Visor backup imported"
+                showBackupImport = false
+                if (profile.ai.isUsable) {
+                    saveAi(profile.ai)
+                } else {
+                    message = "Backup had no AI key — in Visor, export the backup with keys included"
+                }
             }.onFailure {
                 message = when (it) {
-                    is WrongPassphraseException -> "Wrong passphrase (or the backup is damaged)"
-                    is InvalidBackupException -> "Not a usable Visor backup: ${it.message}"
-                    else -> "Import failed: ${it.message}"
+                    is WrongPassphraseException -> "Wrong passphrase"
+                    is InvalidBackupException -> "That isn't a Visor backup (${it.message})"
+                    else -> "Couldn't import: ${it.message}"
                 }
             }
             pass.fill(' ')
         }
     }
 
+    // Auto-start the monitor whenever Visor access is already granted (no button to remember).
+    LaunchedEffect(minimumOk, monitorRunning) {
+        if (minimumOk && !monitorRunning && !LeftBehindPrefs.isMonitorPaused(activity)) {
+            runCatching { VisorMonitorService.start(activity) }
+        }
+    }
+
     LaunchedEffect(installed, refreshTrigger, monitorRunning) {
         extras = LeftBehindPrefs.loadExtras(activity)
+        watchSeen = LeftBehindPrefs.watchSeenAtMs(activity) != null
         watchNodes = runCatching {
             Wearable.getNodeClient(activity).connectedNodes.await().map { it.displayName }
         }.getOrDefault(emptyList())
-
         if (!installed) return@LaunchedEffect
         runCatching {
             val conn = visor ?: withTimeout(10_000L) { Visor.connect(activity) }.also { visor = it }
             heldScopes = conn.scopes()
-            message = if (REQUESTED_SCOPES.all { it in heldScopes }) {
-                "Connected to Visor (all scopes granted)"
-            } else if (REQUIRED_SCOPES.all { it in heldScopes }) {
-                "Connected — grant the remaining scopes for Live AI, Ring, Q&A and pair switching"
-            } else {
-                "Grant Visor access to sync with watch"
-            }
-        }.onFailure { err ->
-            message = "Visor connection error: ${err.message}"
-        }
+        }.onFailure { message = "Can't reach Visor: ${it.message}" }
     }
 
     LaunchedEffect(lastEvent) {
         if (lastEvent.isNotBlank()) {
-            message = lastEvent
             extras = LeftBehindPrefs.loadExtras(activity)
+            watchSeen = LeftBehindPrefs.watchSeenAtMs(activity) != null
         }
     }
 
     val currentVisor = visor
     LaunchedEffect(currentVisor, heldScopes) {
         if (currentVisor != null && Scope.STATE in heldScopes) {
-            currentVisor.glasses.status.collect { s ->
-                status = s
-                extras = LeftBehindPrefs.loadExtras(activity)
-                if (!monitorRunning) {
-                    runCatching {
-                        VisorStatePublisher.publish(
-                            activity,
-                            VisorStatePublisher.toSnapshot(
-                                context = activity,
-                                installed = true,
-                                scopesGranted = REQUIRED_SCOPES.all { it in heldScopes },
-                                status = s,
-                                message = "Synced from phone",
-                            ),
-                        )
-                    }
-                }
-            }
+            runCatching { currentVisor.glasses.status.collect { status = it } }
         }
     }
 
@@ -279,277 +383,233 @@ private fun PhoneBridgeScreen(activity: ComponentActivity) {
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Visor Wear Bridge", style = MaterialTheme.typography.headlineMedium)
-        Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Visor Wear", style = MaterialTheme.typography.headlineMedium)
+        message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
 
-        if (installed && !REQUESTED_SCOPES.all { it in heldScopes }) {
-            Button(onClick = { askScopes.launch(REQUESTED_SCOPES) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Grant Visor Access")
-            }
-        }
-
-        SectionCard("Glasses") {
-            val s = status
-            Text("Visor installed: ${if (installed) "Yes" else "No"}")
-            Text("Scopes: ${heldScopes.joinToString { it.id }.ifEmpty { "None" }}")
-            Text("Link: ${s?.link?.id ?: "unknown"} | Name: ${s?.name ?: "-"}")
-            Text("Glasses battery: ${s?.battery?.let { "$it%" } ?: "-"} | Case: ${s?.caseBattery?.let { "$it%" } ?: "-"}")
-            Text("Recording: ${if (s?.recording == true) "Yes" else "No"} | Worn: ${if (s?.worn == true) "Yes" else "No"}")
-            if (s?.firmware != null) Text("Firmware: ${s.firmware}${if (s.throttling == true) " | THERMAL THROTTLING" else ""}")
-        }
-
-        SectionCard("Background Monitor") {
-            Text(
-                if (monitorRunning) "Running — keeps the watch synced, powers Live AI and left-behind alerts."
-                else "Off — start it so the watch Tile, Live AI and alerts work with the phone in your pocket.",
-            )
-            Button(
-                onClick = {
-                    if (monitorRunning) {
-                        VisorMonitorService.stop(activity)
-                        message = "Background monitor stopped"
-                    } else {
-                        val perms = buildList {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
-                            add(Manifest.permission.ACCESS_FINE_LOCATION)
-                            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                        }.toTypedArray()
-                        askMonitorPermissions.launch(perms)
-                    }
-                },
+        // ---------- Setup checklist (collapses to one line when everything is done) ----------
+        if (!allDone) {
+            Card(
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (monitorRunning) "Stop Monitor" else "Start Monitor") }
-        }
-
-        SectionCard("Live AI (hands-free)") {
-            Text(
-                "Talk normally while wearing the glasses: each sentence plus what the camera sees goes to your AI, " +
-                    "and the answer plays on the glasses. Say \"stop\" to end. Also on the watch Tile.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Button(
-                onClick = {
-                    VisorMonitorService.command(activity, WearPaths.CMD_LIVE_AI_TOGGLE, ByteArray(0), fromBackground = false)
-                },
-                enabled = installed && ai.isUsable,
-                colors = if (liveAiActive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (liveAiActive) "Stop Live AI" else "Start Live AI") }
-            if (!ai.isUsable) Text("Set up the AI provider below first.", color = MaterialTheme.colorScheme.error)
-        }
-
-        SectionCard("AI Provider") {
-            OutlinedTextField(
-                value = ai.provider,
-                onValueChange = { ai = ai.copy(provider = it.uppercase().trim()) },
-                label = { Text("Provider (GEMINI, OPENAI, CLAUDE, GROQ, OPENROUTER, GROK, OPENAI_COMPATIBLE)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = ai.model,
-                onValueChange = { ai = ai.copy(model = it.trim()) },
-                label = { Text("Model") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = ai.apiKey,
-                onValueChange = { ai = ai.copy(apiKey = it.trim()) },
-                label = { Text("API key (stored encrypted)") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = ai.baseUrl,
-                onValueChange = { ai = ai.copy(baseUrl = it.trim()) },
-                label = { Text("Base URL (optional override)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            FilledTonalButton(
-                onClick = {
-                    AssistantPrefs.save(activity, ai)
-                    message = if (ai.isUsable) "AI settings saved" else "Saved — but provider/key/model incomplete"
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Save AI Settings") }
-        }
-
-        SectionCard("Visor Backup → Standalone Watch") {
-            Text(
-                "In Visor: Settings → Backup → export WITH keys and a passphrase. Import it here to reuse your " +
-                    "AI key, then send it to the watch for LTE mode (no phone).",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            OutlinedTextField(
-                value = passphrase,
-                onValueChange = { passphrase = it },
-                label = { Text("Backup passphrase") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(
-                    onClick = { pickBackup.launch(arrayOf("application/json", "application/octet-stream", "*/*")) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Import Backup") }
-                FilledTonalButton(
-                    onClick = {
-                        scope.launch {
-                            val profile = AssistantPrefs.loadProfile(activity)
-                                ?: com.logix727.visorwear.shared.StandaloneProfile(ai = ai, importedAtMs = System.currentTimeMillis())
-                            val toSend = if (profile.ai.apiKey.isBlank()) profile.copy(ai = ai) else profile
-                            if (!toSend.ai.isUsable) {
-                                message = "Nothing to send — set an AI key first"
-                                return@launch
-                            }
-                            val sent = runCatching {
-                                VisorStatePublisher.sendToWatches(activity, WearPaths.STANDALONE_PROFILE, toSend.toJson().toByteArray())
-                            }.getOrDefault(0)
-                            message = if (sent > 0) "Standalone profile sent to watch" else "Watch not reachable"
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Send to Watch") }
-            }
-            profileSummary?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        }
-
-        SectionCard("Left-Behind Alerts & Find My Glasses") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
             ) {
-                Text("Alert phone + watch on disconnect")
-                Switch(
-                    checked = alertsEnabled,
-                    onCheckedChange = { enabled ->
-                        alertsEnabled = enabled
-                        LeftBehindPrefs.setAlertsEnabled(activity, enabled)
-                    },
-                )
-            }
-
-            FilledTonalButton(
-                onClick = {
-                    if (safeZone != null) {
-                        LeftBehindPrefs.clearSafeZone(activity)
-                        safeZone = null
-                        message = "Home Safe Zone cleared"
-                    } else {
-                        val fine = activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        val coarse = activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        if (!fine && !coarse) {
-                            askLocationForSafeZone.launch(
-                                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-                            )
-                        } else {
-                            saveSafeZoneHere()
-                        }
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Setup", style = MaterialTheme.typography.titleMedium)
+                    CheckRow(installed, "Visor app", "Install Visor and pair your glasses first")
+                    CheckRow(scopesOk, "Allow Visor Wear in Visor", "One approval screen in Visor")
+                    CheckRow(monitorRunning, "Keep connected in background", "Lets the watch work with the phone in your pocket")
+                    CheckRow(aiSaved, "AI assistant", "Pick one and paste a key — Gemini is free")
+                    CheckRow(watchOk, "Watch app", if (watchNodes.isEmpty()) "Watch not connected to this phone" else "Open Visor on the watch once")
+                    Button(onClick = { runSetup() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            when {
+                                !installed -> "Get Visor"
+                                !scopesOk || !monitorRunning -> "Set up"
+                                !aiSaved -> "Set up AI"
+                                else -> "Almost done"
+                            },
+                        )
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (safeZone != null) "Clear Home Safe Zone" else "Set Home Safe Zone Here") }
-
-            val lat = extras.lastSeenLat
-            val lon = extras.lastSeenLon
-            extras.lastSeenAtMs?.let { at ->
-                val timeText = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at))
-                Text("Last disconnected: $timeText (${extras.lastPosture ?: "unknown"})")
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(
-                    onClick = {
-                        scope.launch {
-                            val v = visor ?: return@launch
-                            message = "Ringing glasses..."
-                            runCatching {
-                                v.voice.speak("Here are your glasses! Here are your glasses!")
-                                message = "Chime sent to glasses"
-                            }.onFailure { message = "Ring failed: ${it.message}" }
-                        }
-                    },
-                    enabled = currentVisor != null && Scope.VOICE in heldScopes,
-                    modifier = Modifier.weight(1f),
-                ) { Text("Ring Glasses") }
-
-                if (lat != null && lon != null) {
-                    FilledTonalButton(
-                        onClick = {
-                            val uri = Uri.parse("geo:$lat,$lon?q=$lat,$lon(Visor+Glasses)")
-                            activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Last Seen Map") }
                 }
             }
+        }
 
-            FilledTonalButton(
-                onClick = {
-                    if (radarJob?.isActive == true) {
-                        radarJob?.cancel()
-                        radarJob = null
-                        radarText = null
-                    } else {
-                        askBluetooth.launch(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (radarJob?.isActive == true) "Stop Hot/Cold Radar" else "Hot/Cold Bluetooth Radar") }
-            radarText?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
+        // ---------- Glasses at a glance ----------
+        SectionCard("Glasses") {
+            val s = status
+            if (s == null) {
+                Text(if (minimumOk) "Waiting for glasses…" else "Finish setup to see your glasses")
+            } else {
+                Text(
+                    "${s.name ?: "Glasses"} • ${s.link.id}" +
+                        (if (s.recording == true) " • REC" else "") +
+                        (if (s.worn == true) " • worn" else ""),
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text("Glasses ${s.battery?.let { "$it%" } ?: "--"}   •   Case ${s.caseBattery?.let { "$it%" } ?: "--"}")
+                if (s.throttling == true) Text("Glasses are hot — camera features may slow down", color = MaterialTheme.colorScheme.error)
+            }
+            if (allDone) Text("✓ All set up", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+
+        // ---------- Live AI ----------
+        if (aiSaved && minimumOk) {
+            Button(
+                onClick = { VisorMonitorService.command(activity, WearPaths.CMD_LIVE_AI_TOGGLE, ByteArray(0), fromBackground = false) },
+                colors = if (liveAiActive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) { Text(if (liveAiActive) "Stop Live AI" else "Start Live AI — just talk") }
             Text(
-                "Google Find Hub can't enroll Meta glasses (no Fast Pair/FMDN in their firmware). " +
-                    "For offline tracking, keep a Find Hub tag (e.g. Pebblebee/Chipolo card, Moto Tag) in the case.",
+                "While Live AI is on, what the glasses hear and see is sent to your AI provider. " +
+                    "It turns itself off after 10 quiet minutes.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
-        SectionCard("Connected Watch") {
-            Text(if (watchNodes.isEmpty()) "No Wear OS watch connected" else watchNodes.joinToString(", "))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(
-                    onClick = {
-                        scope.launch {
-                            runCatching {
-                                VisorStatePublisher.publish(
-                                    activity,
-                                    VisorStatePublisher.toSnapshot(
-                                        context = activity,
-                                        installed = installed,
-                                        scopesGranted = REQUIRED_SCOPES.all { it in heldScopes },
-                                        status = status,
-                                        message = "Manual sync",
-                                    ),
-                                )
-                                message = "Pushed state to watch"
-                            }.onFailure { message = "Sync failed: ${it.message}" }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Sync to Watch") }
+        // ---------- AI assistant ----------
+        SectionCard("AI assistant") {
+            if (!showAiEditor && aiSaved) {
+                val label = AiPresets.forProvider(ai.provider)?.label ?: ai.provider
+                Text("$label • ${ai.model}")
+                TextButton(onClick = { showAiEditor = true }) { Text("Change") }
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AiPresets.all.forEach { p ->
+                        FilterChip(
+                            selected = ai.provider.equals(p.provider, ignoreCase = true),
+                            onClick = { ai = ai.copy(provider = p.provider, model = p.model, baseUrl = "") },
+                            label = { Text(p.label) },
+                        )
+                    }
+                }
+                val preset = AiPresets.forProvider(ai.provider)
+                preset?.let {
+                    Text(it.note, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { openUrl(it.keyUrl) }) { Text("Get a ${it.label} key ↗") }
+                }
+                OutlinedTextField(
+                    value = ai.apiKey,
+                    onValueChange = { ai = ai.copy(apiKey = it.trim()) },
+                    label = { Text("Paste API key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(onClick = { saveAi(ai) }, enabled = ai.apiKey.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    Text("Save")
+                }
+                TextButton(onClick = { showBackupImport = !showBackupImport }) {
+                    Text(if (showBackupImport) "Hide backup import" else "Or: use the key from a Visor backup")
+                }
+                if (showBackupImport) {
+                    Text(
+                        "In Visor: Settings → Backup → export with keys + a passphrase. Then pick the file here.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = passphrase,
+                        onValueChange = { passphrase = it },
+                        label = { Text("Backup passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FilledTonalButton(
+                        onClick = { pickBackup.launch(arrayOf("application/json", "application/octet-stream", "*/*")) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Pick backup file") }
+                }
+            }
+        }
 
+        // ---------- Find my glasses ----------
+        SectionCard("Find my glasses") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilledTonalButton(
                     onClick = {
                         scope.launch {
                             val v = visor ?: return@launch
-                            message = "Taking photo..."
-                            runCatching {
-                                v.camera.takePhoto()
-                                message = "Photo captured"
-                            }.onFailure { message = "Photo failed: ${it.message}" }
+                            runCatching { v.voice.speak("Here are your glasses! Here are your glasses!") }
+                                .onSuccess { message = "Ringing glasses" }
+                                .onFailure { message = "Glasses not connected — try the map or radar" }
                         }
                     },
-                    enabled = currentVisor != null && Scope.CAMERA in heldScopes,
+                    enabled = currentVisor != null && Scope.VOICE in heldScopes,
                     modifier = Modifier.weight(1f),
-                ) { Text("Test Photo") }
+                ) { Text("Ring") }
+                val lat = extras.lastSeenLat
+                val lon = extras.lastSeenLon
+                FilledTonalButton(
+                    onClick = { openUrl("geo:$lat,$lon?q=$lat,$lon(Glasses)") },
+                    enabled = lat != null && lon != null,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Map") }
+                FilledTonalButton(
+                    onClick = {
+                        if (radarJob?.isActive == true) {
+                            radarJob?.cancel()
+                            radarJob = null
+                            radarText = null
+                        } else {
+                            askBluetooth.launch(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (radarJob?.isActive == true) "Stop" else "Radar") }
+            }
+            radarText?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
+            extras.lastSeenAtMs?.let { at ->
+                Text(
+                    "Last disconnected ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at))} (${extras.lastPosture ?: "?"})",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Alert me if I leave them behind")
+                Switch(checked = alertsEnabled, onCheckedChange = {
+                    alertsEnabled = it
+                    LeftBehindPrefs.setAlertsEnabled(activity, it)
+                })
+            }
+            TextButton(onClick = {
+                if (safeZone != null) {
+                    LeftBehindPrefs.clearSafeZone(activity)
+                    safeZone = null
+                    message = "Home cleared"
+                } else if (activity.granted(Manifest.permission.ACCESS_FINE_LOCATION) || activity.granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                    saveSafeZoneHere()
+                } else {
+                    askLocationForSafeZone.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }
+            }) { Text(if (safeZone != null) "Home set — tap to clear" else "I'm home — don't alert here") }
+        }
+
+        // ---------- Everything else ----------
+        Text(
+            if (showMore) "▴ Less" else "▾ More",
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clickable { showMore = !showMore }.padding(vertical = 4.dp),
+        )
+        if (showMore) {
+            SectionCard("Details") {
+                Text("Watch: ${watchNodes.joinToString().ifEmpty { "not connected" }}")
+                Text("Background: ${if (monitorRunning) "on" else "off"}")
+                Text("Visor access: ${heldScopes.joinToString { it.id }.ifEmpty { "none" }}", style = MaterialTheme.typography.bodySmall)
+                status?.firmware?.let { Text("Glasses firmware $it", style = MaterialTheme.typography.bodySmall) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            scope.launch {
+                                val v = visor ?: return@launch
+                                runCatching { v.camera.takePhoto() }
+                                    .onSuccess { message = "Photo taken" }
+                                    .onFailure { message = "Photo failed: ${it.message}" }
+                            }
+                        },
+                        enabled = currentVisor != null && Scope.CAMERA in heldScopes,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Test photo") }
+                    FilledTonalButton(
+                        onClick = {
+                            scope.launch {
+                                val sent = pushProfileToWatch(activity, ai)
+                                message = if (sent) "AI copied to watch" else "Watch not reachable"
+                            }
+                        },
+                        enabled = aiSaved,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Copy AI to watch") }
+                }
+                FilledTonalButton(
+                    onClick = {
+                        if (monitorRunning) VisorMonitorService.stop(activity) else startMonitorWithPermissions()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (monitorRunning) "Pause background connection" else "Resume background connection") }
             }
         }
         Spacer(Modifier.height(4.dp))
     }
 }
+
+private const val MAX_BACKUP_BYTES = 8 * 1024 * 1024

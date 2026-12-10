@@ -29,7 +29,9 @@ data class AiConfig(
     val apiKey: String = "",
     val instructions: String = "",
 ) {
-    val isUsable: Boolean get() = apiKey.isNotBlank() && model.isNotBlank() && resolvedBaseUrl().isNotBlank()
+    /** HTTPS only: the API key travels in a header, so never allow a plaintext endpoint. */
+    val isUsable: Boolean
+        get() = apiKey.isNotBlank() && model.isNotBlank() && resolvedBaseUrl().startsWith("https://")
 
     /** Visor's provider defaults (core/assistant/Providers.kt); a non-blank [baseUrl] always wins. */
     fun resolvedBaseUrl(): String = baseUrl.trim().trimEnd('/').ifBlank {
@@ -54,6 +56,21 @@ data class AiConfig(
     }
 }
 
+/** Pick-from-a-list provider presets so nobody has to type provider names or model ids. */
+data class AiPreset(val provider: String, val label: String, val model: String, val keyUrl: String, val note: String)
+
+object AiPresets {
+    val all = listOf(
+        AiPreset("GEMINI", "Gemini", "gemini-2.5-flash", "https://aistudio.google.com/apikey", "Free key, sees camera"),
+        AiPreset("OPENAI", "ChatGPT", "gpt-4.1-mini", "https://platform.openai.com/api-keys", "Paid, sees camera"),
+        AiPreset("CLAUDE", "Claude", "claude-haiku-5-5", "https://console.anthropic.com/settings/keys", "Paid, sees camera"),
+        AiPreset("GROQ", "Groq", "meta-llama/llama-4-scout-17b-16e-instruct", "https://console.groq.com/keys", "Free tier, very fast"),
+        AiPreset("OPENROUTER", "OpenRouter", "google/gemini-2.5-flash", "https://openrouter.ai/keys", "Any model, one key"),
+    )
+
+    fun forProvider(provider: String): AiPreset? = all.firstOrNull { it.provider.equals(provider, ignoreCase = true) }
+}
+
 /** One prior exchange kept as short-term memory for Live AI. */
 data class AiTurn(val user: String, val assistant: String)
 
@@ -74,6 +91,7 @@ class AiClient(
         systemHint: String = DEFAULT_SYSTEM,
     ): String {
         require(config.isUsable) { "AI provider not configured (set an API key on the phone)" }
+        require(question.length <= MAX_QUESTION_CHARS) { "Question too long" }
         val system = listOf(systemHint, config.instructions).filter { it.isNotBlank() }.joinToString("\n\n")
         val (url, body) = if (config.isAnthropic) {
             "${config.resolvedBaseUrl()}/messages" to anthropicBody(question, jpeg, history, system)
@@ -163,6 +181,7 @@ class AiClient(
         }
 
     companion object {
+        const val MAX_QUESTION_CHARS = 2_000
         const val DEFAULT_SYSTEM =
             "You are a hands-free assistant speaking through smart glasses. Answer in one to three short " +
                 "spoken sentences, no markdown. If an image is attached it is what the wearer is looking at."

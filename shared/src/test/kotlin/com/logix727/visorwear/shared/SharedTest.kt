@@ -81,6 +81,9 @@ class SharedTest {
         assertEquals("https://generativelanguage.googleapis.com/v1beta/openai", AiConfig(provider = "GEMINI").resolvedBaseUrl())
         assertEquals("https://x.test/v1", AiConfig(provider = "GEMINI", baseUrl = "https://x.test/v1/").resolvedBaseUrl())
         assertEquals("", AiConfig(provider = "OPENAI_COMPATIBLE").resolvedBaseUrl())
+        // API keys must never go over plaintext HTTP.
+        assertEquals(false, AiConfig(provider = "OPENAI_COMPATIBLE", baseUrl = "http://evil.test/v1", apiKey = "k").isUsable)
+        assertEquals(true, AiConfig(provider = "OPENAI_COMPATIBLE", baseUrl = "https://ok.test/v1", apiKey = "k").isUsable)
     }
 
     @Test fun openAiBodyCarriesImageAndHistory() {
@@ -90,6 +93,31 @@ class SharedTest {
         assertEquals(4, msgs.size)
         val last = msgs.last().jsonObject["content"]!!.jsonArray
         assertEquals("image_url", last[1].jsonObject["type"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun setupHintsInPlainWords() {
+        val now = 10_000_000L
+        val ready = GlassesSnapshot(
+            visorInstalled = true, visorScopesGranted = true, monitorOn = true, aiReady = true,
+            link = "connected", updatedAtMs = now,
+        )
+        assertEquals(null, SetupHint.of(ready, now))
+        assertEquals(null, SetupHint.aiBlocker(ready))
+        assertEquals("Open Visor Wear on your phone", SetupHint.of(GlassesSnapshot(), now))
+        assertEquals("Finish setup on your phone", SetupHint.of(ready.copy(visorScopesGranted = false), now))
+        assertEquals("Glasses are in the case", SetupHint.of(ready.copy(link = "disconnected", charging = true), now))
+        assertEquals("Add an AI key on your phone", SetupHint.aiBlocker(ready.copy(aiReady = false)))
+        assertEquals(
+            "Open Visor Wear on your phone",
+            SetupHint.of(ready.copy(monitorOn = false, updatedAtMs = now - SetupHint.STALE_MS - 1), now),
+        )
+    }
+
+    @Test fun presetsCoverProvidersWithDefaults() {
+        AiPresets.all.forEach { p ->
+            assertTrue(AiConfig(provider = p.provider, model = p.model, apiKey = "k").isUsable, p.provider)
+            assertTrue(p.keyUrl.startsWith("https://"))
+        }
     }
 
     @Test fun parsesAnswers() {

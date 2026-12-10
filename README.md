@@ -51,7 +51,14 @@ No. Find Hub only enrols accessories whose firmware implements Google Fast Pair 
 .\gradlew.bat :shared:test :phone:assembleDebug :wear:assembleDebug
 ```
 
-## Sideload via ADB
+## Install (easiest)
+Plug in the phone (USB debugging on), then run:
+```powershell
+.\install.ps1
+```
+It installs the latest release on the phone and the watch, and walks you through watch pairing the first time. Use `.\install.ps1 -Local` to install your own build. Then open **Visor Wear** on the phone and tap **Set up**.
+
+## Sideload via ADB (manual)
 1. Install the phone app:
    ```powershell
    adb install -r phone\build\outputs\apk\debug\phone-debug.apk

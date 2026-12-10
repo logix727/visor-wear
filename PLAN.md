@@ -15,6 +15,7 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 | **v0.3.0** | Wrist viewfinder, wrist voice prompt (+ "ask about view"), assistant card, multi-pair switcher | Built | Pending |
 | **v0.4.0** | Standalone LTE mode | **Partial.** Backup import, encrypted profile on the watch, and AI questions over LTE are built. **The direct BLE link to the glasses is not started.** | Pending |
 | **v0.5.0** | Release pipeline, more complications, BLE hot/cold radar, unit tests, monitor hardening | Built | Pending |
+| **v0.5.1** | One-button setup, plain-language hints, Material 3 Expressive + Material You, themed icons, security pass | Built | Pending |
 | **v0.6.0** | Direct BLE glasses session on the watch, native Live AI, storage readout | Planned | — |
 
 ### Review fixes applied to Antigravity's v0.2 work
@@ -97,13 +98,49 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 - [ ] Push tag `v0.5.0` → release has both APKs; they install over the debug builds only if signed with the same key, otherwise uninstall first
 - [ ] All three complications appear on a watch face and update
 
-## v0.6.0 — Next
-1. **Direct BLE session on the watch** (the remaining part of v0.4, see above).
-2. **Native Live AI (Track A):** upstream `assistant.live.start/stop` in the VDK, then switch the Tile button over to it.
-3. **Free storage:** upstream `GlassesStatus.storageFreeMb/TotalMb`.
-4. **Watch-side radar:** BLE scan from the watch in standalone mode.
-5. **Lint clean-up:** KTX `edit {}` / `toUri()`, app icons, `WearRecents` flags on complication tap intents.
-6. **Play internal testing track:** optional, only if the app ever leaves sideloading.
+## v0.5.1 — Easy setup, Pixel look, security pass (built)
+- **One-button setup on the phone:** a checklist (Visor app → allow in Visor → background connection → AI → watch app) with a single **Set up** button that does the next missing step. The background connection starts by itself once Visor access is granted, and survives reboots. "Pause" lives under More.
+- **AI picker:** Gemini (free), ChatGPT, Claude, Groq or OpenRouter chips, with the right model filled in and a "Get a key" link. Saving also copies the AI settings to the watch, so there's no separate "Send to Watch" step.
+- **Watch:** four big buttons (Live AI, Photo, Video, Ask), with everything else under **More**. The status line says in plain words what's wrong ("Finish setup on your phone", "Glasses are in the case", "Add an AI key on your phone"). The Tile shows the same hint, and its edge button turns into **Fix**, which opens the app.
+- **Pixel look:**
+  - Phone: Material 3 Expressive (`MaterialExpressiveTheme`, Compose Material3 1.5.0), Material You colours from the wallpaper, follows light/dark, edge-to-edge.
+  - Watch: Wear Material 3 with the watch's dynamic colours.
+  - Adaptive icons with a monochrome layer, so Pixel **Themed icons** recolour them.
+- **`install.ps1`:** one command installs the latest release (or `-Local` for your own build) on phone and watch, including guided watch pairing.
+- **Security review results:**
+
+  | Finding | Severity | Status |
+  |---|---|---|
+  | Glasses owner private keys from the backup were stored on the phone and sent to the watch, but nothing uses them yet | Medium | **Fixed.** Both copies are stripped; only serial/address are kept until v0.6 needs the keys |
+  | A custom AI base URL could be plain `http://`, sending the API key unencrypted | Medium | **Fixed.** Only HTTPS counts as configured (unit-tested); Android also blocks cleartext |
+  | Watch-supplied payloads (question text, pair serial) were unbounded | Low | **Fixed.** Capped at 2,000 and 64 characters |
+  | Backup file read had no size limit | Low | **Fixed.** 8 MB cap, streamed |
+  | Live AI sends everything the glasses hear and see while it's on | Privacy | **Disclosed** next to the button; 10 min idle auto-off; spoken "Live AI on/off" |
+  | Exported components | — | Only the launcher, the Wear listener services (Play services only delivers messages from the same package and signing key), Tiles and complications (system-permission guarded) |
+  | Secrets at rest | — | AI key and profile in Android Keystore AES-GCM on phone and watch; `allowBackup=false`; no logging anywhere in the app |
+  | **Release signing falls back to a per-run debug key on CI** | Medium (updates) | **Open.** Each CI release would get a different key, so updates fail and need a reinstall. Fix: generate one release keystore and add the four `VISOR_WEAR_*` secrets |
+
+## Roadmap after v0.5
+
+**Next up (small, high value)**
+1. **Release key:** create the keystore and repository secrets, then tag `v0.5.0`.
+2. **Hardware fixes:** whatever breaks in the test pass (logs go to `C:\dev\pixel11\visor-wear-logs`).
+3. **Live AI on the Tile, start to finish:** confirm the `takeLivePhoto` payload format on real hardware and tune the mute window.
+
+**v0.6 — "no phone" for real**
+4. **Direct BLE glasses session on the watch** (the remaining part of v0.4). Needs the licence decision: AGPL module or clean-room client.
+5. **Watch-side radar** in standalone mode.
+6. **Native Live AI (Track A)** and **free storage**: upstream requests or PRs to `macedonga/visor` / `visor-kit`.
+
+**v0.7 — polish**
+7. Expressive components: button groups and shape-morphing buttons on the phone; an Expressive edge-hugging button on the watch.
+8. Wear **ongoing activity** chip while Live AI or recording is running (shows on the watch face).
+9. Lint clean-up (KTX `edit {}` / `toUri()`, `WearRecents` flags).
+10. Optional Play internal-testing track, so the watch app installs itself from the phone.
+
+**Separate project — Pixel-themed Visor fork** (`C:\dev\pixel11\visor-fork`, `logix727/visor`, AGPL-3.0, `upstream` = macedonga/visor)
+11. Material 3 Expressive theme with Material You dynamic colour (Visor has no dynamic colour today), a themed monochrome icon, and edge-to-edge screens.
+12. Keep the fork rebased on upstream; offer the theming upstream as an opt-in setting so the fork doesn't drift.
 
 ---
 

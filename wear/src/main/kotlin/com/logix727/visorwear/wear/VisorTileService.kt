@@ -16,6 +16,7 @@ import androidx.wear.tiles.TileBuilders.Tile
 import androidx.wear.tiles.tile
 import androidx.wear.tiles.timeline
 import androidx.wear.tiles.timelineEntry
+import com.logix727.visorwear.shared.SetupHint
 import com.logix727.visorwear.shared.WearPaths
 
 private const val ACTION_PHOTO = "cmd_photo"
@@ -27,10 +28,13 @@ private const val ACTION_SYNC = "cmd_sync"
 class VisorTileService : Material3TileService() {
 
     override suspend fun MaterialScope.tileResponse(requestParams: RequestBuilders.TileRequest): Tile {
+        val before = WearStateStore.load(this@VisorTileService)
         when (requestParams.currentState.lastClickableId) {
+            ACTION_LIVE_AI -> if (before.liveAiActive || SetupHint.aiBlocker(before) == null) {
+                WearCommandSender.send(this@VisorTileService, WearPaths.CMD_LIVE_AI_TOGGLE)
+            }
             ACTION_PHOTO -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_PHOTO)
             ACTION_VIDEO -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_VIDEO_TOGGLE)
-            ACTION_LIVE_AI -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_LIVE_AI_TOGGLE)
             ACTION_SYNC -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_SYNC)
         }
 
@@ -40,7 +44,9 @@ class VisorTileService : Material3TileService() {
             "connecting" -> "Connecting"
             else -> "Offline"
         }
+        val hint = SetupHint.of(snap)
         val headerText = when {
+            hint != null -> hint
             snap.liveAiActive -> "Live AI • listening"
             snap.recording -> "${snap.name ?: "Visor"} • REC"
             else -> "${snap.name ?: "Visor"} • $linkBadge"
@@ -54,6 +60,21 @@ class VisorTileService : Material3TileService() {
             .setId(id)
             .setOnClick(ActionBuilders.LoadAction.Builder().build())
             .build()
+
+        val openApp = ModifiersBuilders.Clickable.Builder()
+            .setId("open_app")
+            .setOnClick(
+                ActionBuilders.LaunchAction.Builder()
+                    .setAndroidActivity(
+                        ActionBuilders.AndroidActivity.Builder()
+                            .setPackageName(packageName)
+                            .setClassName(WearMainActivity::class.java.name)
+                            .build(),
+                    )
+                    .build(),
+            )
+            .build()
+        val aiBlocked = !snap.liveAiActive && SetupHint.aiBlocker(snap) != null
 
         val idle = ButtonColors(
             containerColor = colorScheme.secondaryContainer,
@@ -104,8 +125,8 @@ class VisorTileService : Material3TileService() {
                         },
                         bottomSlot = {
                             textEdgeButton(
-                                onClick = click(ACTION_SYNC),
-                                labelContent = { text(text = LayoutString("Sync")) },
+                                onClick = if (hint != null || aiBlocked) openApp else click(ACTION_SYNC),
+                                labelContent = { text(text = LayoutString(if (hint != null || aiBlocked) "Fix" else "Sync")) },
                             )
                         },
                     ),

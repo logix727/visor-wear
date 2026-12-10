@@ -23,6 +23,7 @@ class VisorBridgeService : WearableListenerService() {
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         val path = messageEvent.path
+        LeftBehindPrefs.markWatchSeen(this)
         if (path in WearPaths.SESSION_COMMANDS) {
             // Long-running work lives in the monitor service, which owns the Visor connection.
             val started = runCatching {

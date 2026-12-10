@@ -40,6 +40,10 @@ data class GlassesSnapshot(
     val lastPosture: String? = null,
     val lastAssistantQuestion: String? = null,
     val lastAssistantAnswer: String? = null,
+    /** Phone has a usable AI provider configured (Live AI / Ask need it). */
+    val aiReady: Boolean = false,
+    /** Phone background monitor is running (Live AI / viewfinder / alerts need it). */
+    val monitorOn: Boolean = false,
     val updatedAtMs: Long = 0L,
     val lastStatusMessage: String = "Waiting for phone sync",
 ) {

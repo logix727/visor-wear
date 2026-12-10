@@ -17,6 +17,8 @@ internal object LeftBehindPrefs {
     private const val PREFS = "visor_wear_prefs"
     private const val KEY_ALERTS_ENABLED = "alerts_enabled"
     private const val KEY_MONITOR_ENABLED = "monitor_enabled"
+    private const val KEY_WATCH_SEEN = "watch_seen_at"
+    private const val KEY_MONITOR_PAUSED = "monitor_paused"
     private const val KEY_DEBOUNCE_SEC = "debounce_sec"
     private const val KEY_SAFE_LAT = "safe_lat"
     private const val KEY_SAFE_LON = "safe_lon"
@@ -99,6 +101,21 @@ internal object LeftBehindPrefs {
             .putString(KEY_LAST_A, answer)
             .apply()
     }
+
+    /** True only after the user explicitly paused the background connection. */
+    fun isMonitorPaused(context: Context): Boolean = prefs(context).getBoolean(KEY_MONITOR_PAUSED, false)
+
+    fun setMonitorPaused(context: Context, paused: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MONITOR_PAUSED, paused).apply()
+    }
+
+    /** Remembered when the watch app first talks to the phone, so setup can tick "Watch app". */
+    fun markWatchSeen(context: Context) {
+        prefs(context).edit().putLong(KEY_WATCH_SEEN, System.currentTimeMillis()).apply()
+    }
+
+    fun watchSeenAtMs(context: Context): Long? =
+        prefs(context).getLong(KEY_WATCH_SEEN, 0L).takeIf { it > 0L }
 
     fun loadExtras(context: Context): PersistedExtras {
         val p = prefs(context)

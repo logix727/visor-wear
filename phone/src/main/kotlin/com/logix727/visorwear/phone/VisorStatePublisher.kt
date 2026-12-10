@@ -38,6 +38,8 @@ internal object VisorStatePublisher {
             liveAiActive = PhoneRuntimeState.liveAiActive.value,
             viewfinderActive = PhoneRuntimeState.viewfinderActive.value,
             pairs = PhoneRuntimeState.pairs.value,
+            aiReady = AssistantPrefs.load(context).isUsable,
+            monitorOn = VisorMonitorService.running.value,
             lastSeenLat = extras.lastSeenLat,
             lastSeenLon = extras.lastSeenLon,
             lastSeenAtMs = extras.lastSeenAtMs,
