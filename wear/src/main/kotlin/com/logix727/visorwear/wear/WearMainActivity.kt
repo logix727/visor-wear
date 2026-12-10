@@ -249,9 +249,11 @@ private fun VisorWearScreen(activity: ComponentActivity, askNow: Boolean = false
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         FilledTonalButton(
-                            onClick = { activity.startActivity(Intent(activity, FlashlightActivity::class.java)) },
+                            onClick = { trigger(WearPaths.CMD_GLASSES_LIGHT, if (snap.glassesLightOn) "Glasses light off…" else "Glasses light on…") },
+                            colors = if (snap.glassesLightOn) ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primary)
+                            else ButtonDefaults.filledTonalButtonColors(),
                             modifier = Modifier.weight(1f),
-                        ) { CenteredLabel("Light") }
+                        ) { CenteredLabel(if (snap.glassesLightOn) "Light ✓" else "Glasses 💡") }
                         FilledTonalButton(
                             onClick = { trigger(WearPaths.CMD_PHONE_TORCH, if (snap.phoneTorchOn) "Phone light off…" else "Phone light on…") },
                             colors = if (snap.phoneTorchOn) ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primary)

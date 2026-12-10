@@ -37,6 +37,9 @@ object WearPaths {
     const val STANDALONE_PROFILE = "/visor/alert/standalone_profile"
 
     /** Commands whose work outlives a single message and are run inside the phone's monitor service. */
+    /** Glasses light: lights the glasses' white LED (by recording a short clip). Toggle; auto-off after 30 s. */
+    const val CMD_GLASSES_LIGHT = "/visor/cmd/glasses_light"
+
     /** Phone flashlight, toggled from the watch; the phone answers with ALERT_PHONE_TORCH ("1"/"0"). */
     const val CMD_PHONE_TORCH = "/visor/cmd/phone_torch"
     const val ALERT_PHONE_TORCH = "/visor/alert/phone_torch"
@@ -53,6 +56,6 @@ object WearPaths {
 
     val SESSION_COMMANDS = setOf(
         CMD_LIVE_AI_TOGGLE, CMD_LIVE_AI_START, CMD_LIVE_AI_STOP,
-        CMD_ASK, CMD_ASK_VISION, CMD_VIEWFINDER_START, CMD_VIEWFINDER_STOP, CMD_SELECT_PAIR, CMD_RING_GLASSES,
+        CMD_ASK, CMD_ASK_VISION, CMD_VIEWFINDER_START, CMD_VIEWFINDER_STOP, CMD_SELECT_PAIR, CMD_RING_GLASSES, CMD_GLASSES_LIGHT,
     )
 }

@@ -7,12 +7,17 @@ Built on the [Visor Development Kit (VDK)](https://github.com/macedonga/visor-ki
 > **Status:** `v0.5.0` code is built and installs on Pixel 11 Pro XL + Pixel Watch 4 LTE. Every feature still needs a hands-on pass with the glasses before a release is tagged. See the gates in [PLAN.md](PLAN.md).
 
 ## Features
-- **Main tile:** glasses + case battery as the headline, and a 2 × 2 grid: **Photo**, **Video/Stop**, **Ask** (opens straight into voice) and **Light**. The edge button is **More**, or **End Live AI** while it runs.
-- **Find tile:** glasses and case battery, **Ring**, **Radar**.
+- **One tile** that adapts. Glasses and case battery are on top, and the buttons follow the situation:
+  - **Glasses awake:** Photo · Video (Stop while recording) · Ask · Light · Ring
+  - **Asleep or away:** Radar · Phone 🔦 · Ask · Retry
+  - **Alarm ringing:** one big **Silence**
+
+  The edge button opens the phone app (**Fix** when setup needs you, **End Live AI** while it runs).
+- **Glasses light:** the glasses have no flashlight and no LED command; their white LED lights only while the camera records. **Light** starts a short clip to switch the LED on, as a small light or a beacon to spot them in the dark. It goes off on the next tap or after 30 s, and each use leaves a short clip on the glasses.
 - **Watch face complications:** glasses battery, case battery, and a one-word status (`AI` / `REC` / `ON` / `CASE` / `OFF`).
 - **Watch app:**
   - Photo / Video / Ring Glasses
-  - **Flashlight:** the watch screen goes full-brightness white (tap for red). **Phone 🔦** switches your phone's torch on or off from the wrist.
+  - **Glasses 💡** (glasses LED light) and **Phone 🔦** (your phone's torch, from the wrist).
   - **Start/Stop Live AI**
   - **Ask (voice)**: questions you dictate on the watch are answered on the glasses.
   - **Ask About View**: same, but includes a frame from the glasses camera.

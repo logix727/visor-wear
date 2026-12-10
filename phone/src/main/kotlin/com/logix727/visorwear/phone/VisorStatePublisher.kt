@@ -36,6 +36,7 @@ internal object VisorStatePublisher {
             firmware = status?.firmware,
             throttling = status?.throttling == true,
             liveAiActive = PhoneRuntimeState.liveAiActive.value,
+            glassesLightOn = PhoneRuntimeState.glassesLightOn.value,
             viewfinderActive = PhoneRuntimeState.viewfinderActive.value,
             pairs = PhoneRuntimeState.pairs.value,
             aiReady = AssistantPrefs.load(context).isUsable,

@@ -19,6 +19,7 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 | **v0.7.0** | Watch radar (no phone needed), "Live AI on / recording" chip on the watch face, Expressive connected buttons, phone title-bar and connect-error fixes | Built, on devices | Pending |
 | **v0.7.1** | Fixes from the hardware test: ring via one connection + max volume, live-stream viewfinder, auto LTE Ask, smarter radar, Find tile, activity log | Built | Pending |
 | **v0.7.2** | Glasses and case battery as the tile headline | Built | Pending |
+| **v0.8.4** | **One adaptive tile** (awake: Photo/Video/Ask/Light/Ring; asleep: Radar/Phone light/Ask/Retry; alarm: Silence), **Glasses light** (LED via a 30 s clip), Find tile removed, edge button opens the phone app, watch screen flashlight removed | Built, installed | Pending |
 | **v0.8.3** | **Flashlight** (watch screen light, phone torch from app + watch), **new 2×2 tile** (Photo, Video, Ask, Light), Ask opens voice instantly, faster watch taps, Ring speaks immediately and ignores repeat taps, Live AI starts listening at once and stops waiting on a broken camera | Built, installed | Pending |
 | **v0.8.1** | Left-behind **alarm** (walk-away detection, finder chirp at full alarm volume, full-screen Silence on phone + watch, silencing syncs), Ring explains closed glasses, no more reconnect spam to the watch | Built, alarm untested | Pending |
 | **v0.8.0** | Watch talks to the glasses directly (Visor's AGPL core via submodule) + smart Auto / Phone only / Watch only switching; project relicensed AGPL-3.0 | Built, not yet tried on hardware | Pending |
@@ -164,6 +165,12 @@ What you reported, what was actually wrong, and what changed:
   - Phone: a switch in the app.
   - The watch can switch the phone's torch on to find the phone.
   - The glasses' LED is a privacy light that apps can't control.
+
+## v0.8.4 — One tile, glasses light (built)
+- **Only one tile now.** It changes with the glasses' state, so finding tools appear when they're asleep or away, and the Find tile is gone.
+- **Glasses light:** the LED lights only during capture (privacy rule, no LED command in the protocol), so Light records a clip of up to 30 s. It works through the phone or the watch's direct link.
+- **Ring** shows only while the glasses are awake: closed glasses can't hear it.
+- **Phone app** button on the tile edge opens the phone app via `RemoteActivityHelper` (`visorwear://open`).
 
 ## Next up (to do)
 1. **Live AI reliability:** measure the glasses' TTS delay. Use the phone's own speech recogniser if Visor's transcripts lag, and add a first-run explainer on the watch.

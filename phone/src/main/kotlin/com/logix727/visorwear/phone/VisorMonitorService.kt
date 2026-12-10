@@ -54,6 +54,7 @@ class VisorMonitorService : Service() {
     private var monitorJob: Job? = null
     private var debounceJob: Job? = null
     private var viewfinderJob: Job? = null
+    private var lightJob: Job? = null
     private var liveAi: LiveAiSession? = null
 
     @Volatile private var visor: Visor? = null
@@ -273,6 +274,38 @@ class VisorMonitorService : Service() {
         }
     }
 
+    /**
+     * The glasses have no flashlight and no LED command: their white LED lights only while the camera
+     * captures. So the light is a short video; it stops on the next tap or after [GLASSES_LIGHT_MS].
+     */
+    private suspend fun toggleGlassesLight(v: Visor, held: Set<Scope>) {
+        if (lightJob?.isActive == true) {
+            lightJob?.cancel()
+            lightJob = null
+            runCatching { withTimeout(15_000L) { v.camera.stopVideo() } }
+            PhoneRuntimeState.glassesLightOn.value = false
+            publish("Glasses light off")
+            return
+        }
+        when {
+            lastStatus?.link?.id != "connected" -> publish("Glasses are closed or asleep — open them for the light")
+            Scope.CAMERA !in held -> publish("Glasses light needs Camera access — tap Set up on the phone")
+            lastStatus?.recording == true -> publish("Already recording — the light is on")
+            else -> runCatching { withTimeout(15_000L) { v.camera.startVideo() } }
+                .onSuccess {
+                    PhoneRuntimeState.glassesLightOn.value = true
+                    publish("Glasses light on (30 s)")
+                    lightJob = serviceScope.launch {
+                        delay(GLASSES_LIGHT_MS)
+                        runCatching { withTimeout(15_000L) { v.camera.stopVideo() } }
+                        PhoneRuntimeState.glassesLightOn.value = false
+                        publish("Glasses light off")
+                    }
+                }
+                .onFailure { publish("Glasses light failed: ${it.message ?: "glasses busy"}") }
+        }
+    }
+
     private var walkAwayJob: Job? = null
 
     private fun watchWalkAway(origin: Location, alert: LeftBehindAlert) {
@@ -351,6 +384,7 @@ class VisorMonitorService : Service() {
                 else runCatching { withTimeout(15_000L) { v.camera.takePhoto() } }
                     .onSuccess { publish("Photo captured") }
                     .onFailure { publish("Photo failed: ${it.message ?: "glasses busy"}") }
+            WearPaths.CMD_GLASSES_LIGHT -> toggleGlassesLight(v, held)
             WearPaths.CMD_VIDEO_START, WearPaths.CMD_VIDEO_STOP, WearPaths.CMD_VIDEO_TOGGLE -> {
                 val start = when (path) {
                     WearPaths.CMD_VIDEO_START -> true
@@ -539,6 +573,7 @@ class VisorMonitorService : Service() {
         private const val EXTRA_FROM_BACKGROUND = "from_background"
         private const val VIEWFINDER_MAX_MS = 90_000L
         private const val WALK_AWAY_METERS = 80f
+        private const val GLASSES_LIGHT_MS = 30_000L
         private const val WALK_AWAY_WATCH_MS = 3 * 60 * 60_000L
         private const val VIEWFINDER_INTERVAL_MS = 400L
 

@@ -15,6 +15,7 @@ internal object WearCommandSender {
             val done = when (path) {
                 WearPaths.CMD_PHOTO -> DirectLink.photo()
                 WearPaths.CMD_VIDEO_TOGGLE -> DirectLink.toggleVideo()
+                WearPaths.CMD_GLASSES_LIGHT -> DirectLink.toggleLight(context)
                 WearPaths.CMD_SYNC -> true
                 else -> null
             }

@@ -114,6 +114,29 @@ internal object DirectLink {
 
     suspend fun toggleVideo(): Boolean = connection?.let { Shutter(it).toggle() } ?: false
 
+    private var lightJob: kotlinx.coroutines.Job? = null
+
+    /** Glasses LED as a light: a short clip, off on the next tap or after 30 s. */
+    suspend fun toggleLight(context: Context): Boolean {
+        val c = connection ?: return false
+        val recording = c.state.value.device?.camera == CAMERA_VIDEO_STARTED
+        if (lightJob?.isActive == true || recording) {
+            lightJob?.cancel()
+            lightJob = null
+            val ok = !recording || Shutter(c).toggle()
+            WearStateStore.save(context, WearStateStore.state.value.copy(glassesLightOn = false, lastStatusMessage = "Glasses light off"))
+            return ok
+        }
+        if (!Shutter(c).toggle()) return false
+        WearStateStore.save(context, WearStateStore.state.value.copy(glassesLightOn = true, lastStatusMessage = "Glasses light on (30 s)"))
+        lightJob = scope?.launch {
+            kotlinx.coroutines.delay(30_000L)
+            if (c.state.value.device?.camera == CAMERA_VIDEO_STARTED) Shutter(c).toggle()
+            WearStateStore.save(context, WearStateStore.state.value.copy(glassesLightOn = false, lastStatusMessage = "Glasses light off"))
+        }
+        return true
+    }
+
     private fun publish(context: Context, st: GlassesState) {
         val d = st.device
         val prev = WearStateStore.state.value

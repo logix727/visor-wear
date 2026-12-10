@@ -44,6 +44,7 @@ internal object WatchAlarm {
         if (_ringing.value != null) return
         _ringing.value = alert
         EventLog.add(app, "ALARM on watch")
+        refreshTile(app)
         scope.launch {
             showFullScreen(app)
             play(app)
@@ -60,6 +61,7 @@ internal object WatchAlarm {
         if (_ringing.value == null) return
         _ringing.value = null
         EventLog.add(app, "Watch alarm silenced ($why)")
+        refreshTile(app)
         scope.launch {
             cap?.cancel()
             runCatching { track?.stop() }
@@ -71,6 +73,10 @@ internal object WatchAlarm {
             app.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
             if (tellPhone) launch(Dispatchers.IO) { WearCommandSender.send(app, WearPaths.CMD_ALARM_SILENCE) }
         }
+    }
+
+    private fun refreshTile(context: Context) {
+        runCatching { androidx.wear.tiles.TileService.getUpdater(context).requestUpdate(VisorTileService::class.java) }
     }
 
     private fun vibrator(context: Context): Vibrator? =

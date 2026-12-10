@@ -11,8 +11,8 @@ android {
         applicationId = "com.logix727.visorwear"
         minSdk = libs.versions.wearMinSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 13
-        versionName = "0.8.3"
+        versionCode = 14
+        versionName = "0.8.4"
     }
 
     // Phone and watch APKs must share applicationId AND signing key for the Wear Data Layer to connect.
@@ -70,6 +70,7 @@ dependencies {
     implementation(libs.wear.complications.ktx)
     implementation(libs.guava)
     implementation(libs.wear.ongoing)
+    implementation(libs.wear.remote.interactions)
     implementation("visor-core:connection")
     implementation("visor-core:transport")
     implementation("visor-core:identity")

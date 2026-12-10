@@ -30,6 +30,8 @@ data class GlassesSnapshot(
     val firmware: String? = null,
     val throttling: Boolean = false,
     val liveAiActive: Boolean = false,
+    /** The glasses' LED is on as a light (a short clip is recording for it). */
+    val glassesLightOn: Boolean = false,
     val viewfinderActive: Boolean = false,
     val pairs: List<PairInfo> = emptyList(),
     val storageFreeMb: Long? = null,
