@@ -39,6 +39,6 @@ object WearPaths {
     /** Commands whose work outlives a single message and are run inside the phone's monitor service. */
     val SESSION_COMMANDS = setOf(
         CMD_LIVE_AI_TOGGLE, CMD_LIVE_AI_START, CMD_LIVE_AI_STOP,
-        CMD_ASK, CMD_ASK_VISION, CMD_VIEWFINDER_START, CMD_VIEWFINDER_STOP, CMD_SELECT_PAIR,
+        CMD_ASK, CMD_ASK_VISION, CMD_VIEWFINDER_START, CMD_VIEWFINDER_STOP, CMD_SELECT_PAIR, CMD_RING_GLASSES,
     )
 }

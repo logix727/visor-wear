@@ -24,7 +24,9 @@ class VisorBridgeService : WearableListenerService() {
     override fun onMessageReceived(messageEvent: MessageEvent) {
         val path = messageEvent.path
         LeftBehindPrefs.markWatchSeen(this)
-        if (path in WearPaths.SESSION_COMMANDS) {
+        EventLog.add(this, "Watch sent ${path.substringAfterLast('/')}")
+        // One shared Visor connection: while the background connection runs, it handles everything.
+        if (path in WearPaths.SESSION_COMMANDS || VisorMonitorService.running.value) {
             // Long-running work lives in the monitor service, which owns the Visor connection.
             val started = runCatching {
                 VisorMonitorService.command(this, path, messageEvent.data ?: ByteArray(0), fromBackground = true)
@@ -147,7 +149,7 @@ class VisorBridgeService : WearableListenerService() {
                         installed = true,
                         scopesGranted = false,
                         status = null,
-                        message = e.message ?: "Visor command failed",
+                        message = (e.message ?: "Visor command failed").also { EventLog.add(this@VisorBridgeService, "Bridge error: $it") },
                     ),
                 )
             }

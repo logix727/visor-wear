@@ -14,7 +14,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Grabs one frame from the glasses camera (`camera.takeLivePhoto`) as a downscaled JPEG. */
 internal object FrameGrabber {
     suspend fun grab(context: Context, visor: Visor, maxSide: Int, quality: Int = 80): ByteArray? {
-        val photo = withTimeoutOrNull(8_000L) { runCatching { visor.camera.takeLivePhoto() }.getOrNull() } ?: return null
+        val photo = withTimeoutOrNull(8_000L) {
+            runCatching { visor.camera.takeLivePhoto() }
+                .onFailure { EventLog.add(context, "Live photo error: ${it.javaClass.simpleName}: ${it.message}") }
+                .getOrNull()
+        } ?: return null
         return withContext(Dispatchers.Default) {
             val raw = photo.data?.takeIf { it.isNotBlank() }?.let { data ->
                 runCatching { Base64.decode(data.substringAfter("base64,"), Base64.DEFAULT) }.getOrNull()

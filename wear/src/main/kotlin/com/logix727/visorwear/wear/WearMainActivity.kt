@@ -109,19 +109,37 @@ private fun VisorWearScreen(activity: ComponentActivity) {
 
     /** Runs an AI action, or says in plain words what is missing. */
     fun aiAction(action: () -> Unit) {
-        val blocker = SetupHint.aiBlocker(snap)
+        // A watch with its own AI copy can always answer (over LTE), even if the phone looks offline.
+        val blocker = SetupHint.aiBlocker(snap)?.takeUnless { WatchAi.available(activity) }
         if (blocker != null) busyMessage = blocker else action()
     }
 
     var askWithVision by remember { mutableStateOf(false) }
+    var directAnswer by remember { mutableStateOf<String?>(null) }
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!text.isNullOrBlank()) {
-            trigger(
-                if (askWithVision) WearPaths.CMD_ASK_VISION else WearPaths.CMD_ASK,
-                "“$text”",
-                text.toByteArray(Charsets.UTF_8),
-            )
+            scope.launch {
+                // Smart route: phone in reach → glasses answer through the phone.
+                // Phone away (LTE watch) → ask the AI directly from the watch and read it aloud here.
+                val viaPhone = WearCommandSender.phoneNearby(activity)
+                if (viaPhone || !WatchAi.available(activity)) {
+                    trigger(
+                        if (askWithVision) WearPaths.CMD_ASK_VISION else WearPaths.CMD_ASK,
+                        "“$text”",
+                        text.toByteArray(Charsets.UTF_8),
+                    )
+                } else {
+                    busyMessage = "No phone — asking over LTE…"
+                    WatchAi.ask(activity, text)
+                        .onSuccess { answer ->
+                            busyMessage = null
+                            directAnswer = answer
+                            WatchAi.speak(activity, answer)
+                        }
+                        .onFailure { busyMessage = "No connection — try again with signal" }
+                }
+            }
         }
     }
 
@@ -185,8 +203,10 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                         },
                         colors = if (snap.liveAiActive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
                         else ButtonDefaults.buttonColors(),
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                    ) { CenteredLabel(if (snap.liveAiActive) "Stop Live AI" else "Live AI") }
+                        modifier = Modifier.fillMaxWidth(),
+                        secondaryLabel = { Text(if (snap.liveAiActive) "Listening" else "Talk hands-free", style = MaterialTheme.typography.labelSmall) },
+                        label = { Text(if (snap.liveAiActive) "Stop Live AI" else "Live AI") },
+                    )
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -203,8 +223,19 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                     }
                 }
                 item {
-                    FilledTonalButton(onClick = { dictate(vision = false) }, modifier = Modifier.fillMaxWidth()) {
-                        CenteredLabel("Ask")
+                    FilledTonalButton(
+                        onClick = { dictate(vision = false) },
+                        modifier = Modifier.fillMaxWidth(),
+                        secondaryLabel = { Text("Say one question", style = MaterialTheme.typography.labelSmall) },
+                        label = { Text("Quick question") },
+                    )
+                }
+                directAnswer?.let { answer ->
+                    item {
+                        Card(onClick = { directAnswer = null }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Answer (LTE)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(answer, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
 
@@ -271,7 +302,7 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                         FilledTonalButton(
                             onClick = { activity.startActivity(Intent(activity, StandaloneActivity::class.java)) },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { CenteredLabel("No phone? (LTE)") }
+                        ) { CenteredLabel("Chat without phone") }
                     }
                 }
             }

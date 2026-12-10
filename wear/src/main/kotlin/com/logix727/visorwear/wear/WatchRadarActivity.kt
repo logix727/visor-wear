@@ -29,6 +29,9 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
+import com.logix727.visorwear.shared.WearPaths
 
 /**
  * Hot/cold finder on the wrist: scans for the glasses' Bluetooth advertisements and buzzes faster
@@ -62,13 +65,17 @@ private fun RadarScreen(activity: ComponentActivity) {
     LaunchedEffect(allowed) {
         if (!allowed) return@LaunchedEffect
         runCatching {
+            EventLog.add(activity, "Radar scan started")
             BleRadar.scan(activity, snap.name).collect { h ->
                 val prev = hit
                 if (prev == null || h.address == prev.address || h.rssi > prev.rssi || System.currentTimeMillis() - prev.atMs > 4_000) {
                     hit = h
                 }
             }
-        }.onFailure { error = it.message }
+        }.onFailure {
+            error = it.message
+            EventLog.add(activity, "Radar error: ${it.message}")
+        }
     }
 
     // Geiger-counter buzz: the stronger the signal, the shorter the gap.
@@ -98,6 +105,27 @@ private fun RadarScreen(activity: ComponentActivity) {
     ) {
         val h = hit
         val fresh = h != null && System.currentTimeMillis() - h.atMs < 5_000
+        val linkedToPhone = snap.link == "connected" && System.currentTimeMillis() - snap.updatedAtMs < 120_000
+        if (!fresh && linkedToPhone) {
+            Text(
+                text = "Connected to your phone",
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "Connected glasses don't show on radar. Ring them instead.",
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            androidx.wear.compose.material3.Button(
+                onClick = {
+                    activity.lifecycleScope.launch { WearCommandSender.send(activity, WearPaths.CMD_RING_GLASSES) }
+                },
+                modifier = Modifier.padding(top = 8.dp),
+            ) { Text("Ring") }
+            return@Column
+        }
         Text(
             text = when {
                 error != null -> error!!

@@ -97,7 +97,7 @@ class PhoneMainActivity : ComponentActivity() {
 
 private val REQUIRED_SCOPES = setOf(Scope.STATE, Scope.CAMERA)
 private val REQUESTED_SCOPES = setOf(
-    Scope.STATE, Scope.CAMERA, Scope.VOICE, Scope.CONVERSATIONS, Scope.MICROPHONE, Scope.PAIRS,
+    Scope.STATE, Scope.CAMERA, Scope.VOICE, Scope.CONVERSATIONS, Scope.MICROPHONE, Scope.PAIRS, Scope.SETTINGS,
 )
 private const val VISOR_RELEASES = "https://github.com/macedonga/visor/releases/latest"
 
@@ -527,7 +527,7 @@ private fun PhoneScreen(activity: ComponentActivity) {
                     onClick = {
                         scope.launch {
                             val v = visor ?: return@launch
-                            runCatching { v.voice.speak("Here are your glasses! Here are your glasses!") }
+                            runCatching { LoudRing.ring(activity, v, heldScopes) }
                                 .onSuccess { message = "Ringing glasses" }
                                 .onFailure { message = "Glasses not connected — try the map or radar" }
                         }

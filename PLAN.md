@@ -17,7 +17,8 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 | **v0.5.0** | Release pipeline, more complications, BLE hot/cold radar, unit tests, monitor hardening | Built | Pending |
 | **v0.5.1** | One-button setup, plain-language hints, Material 3 Expressive + Material You, themed icons, security pass | Built | Pending |
 | **v0.7.0** | Watch radar (no phone needed), "Live AI on / recording" chip on the watch face, Expressive connected buttons, phone title-bar and connect-error fixes | Built, on devices | Pending |
-| **v0.8.0** | Direct BLE glasses session on the watch, native Live AI, storage readout | Planned (licence decision) | — |
+| **v0.7.1** | Fixes from the hardware test: ring via one connection + max volume, live-stream viewfinder, auto LTE Ask, smarter radar, Find tile, activity log | Built | Pending |
+| **v0.8.0** | Watch talks to the glasses directly (reusing Visor's AGPL code) + smart auto/manual phone↔watch switching | Planned (AGPL chosen) | — |
 
 ### Review fixes applied to Antigravity's v0.2 work
 - CI failed on every push because `gradlew` was committed without its executable bit. Fixed with `git update-index --chmod=+x`.
@@ -127,6 +128,38 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 - **Expressive buttons on the phone:** the Live AI button and the Ring / Map / Radar connected group change shape when pressed (Material 3 Expressive).
 - **Fixes from on-device testing:** the old system title bar showed above the app (double "Visor Wear"); a harmless reconnect was shown as "Can't reach Visor: The coroutine scope left the composition".
 - **Moved to v0.8:** the direct watch-to-glasses Bluetooth session. Visor's connection stack is ~11,700 lines across `core:protocol`, `transport`, `session`, `identity` and `connection` (AGPL-3.0). Reusing it makes the watch app AGPL; writing a clean-room client is a much bigger job. That's your call.
+
+## v0.7.1 — Fixes from your first hardware test (built)
+What you reported, what was actually wrong, and what changed:
+
+| You saw | Cause | Fix |
+|---|---|---|
+| "Ask" button made no sense | Live AI and Ask looked the same | Watch buttons now say **Live AI — talk hands-free** and **Quick question — say one question** |
+| Viewfinder didn't work | It took a full "live photo" per frame. On hardware, both that and the real stream (`camera.live()`) fail with `join_failed` / "The Live is not running": Visor's **Live** session can't get its Wi-Fi Direct link to the glasses | Now uses the real live video stream (fast, saves nothing), with snapshots as a fallback, and says exactly what failed. **Still blocked on the Live link:** first check that Live works inside the Visor app itself (glasses out of the case, worn, phone Wi-Fi on) |
+| Ring didn't work | The watch's Ring opened a second, separate Visor connection while the background one held the glasses | Ring, Photo, Video and Sync now go through the one background connection (tested: the command reaches the glasses). Ring also turns every glasses volume setting to **maximum**, rings 3×, then **restores your volume** (needs the new Settings permission: tap **Set up** once more) |
+| LTE "no phone" should be automatic | It was a separate screen | **Quick question** checks whether the phone is reachable. If not, it asks the AI straight from the watch over LTE and reads the answer aloud. "Chat without phone" stays under More |
+| Find glasses (radar) didn't work | Glasses connected to the phone don't broadcast at all, and the radar only matched by name | Radar recognises Meta glasses by their Bluetooth company IDs and service ID too. When the glasses are connected to the phone it says so and offers **Ring** |
+| No app in the launcher | (You found it) | — |
+| Tiles | One tile only | New **Find Glasses** tile (Ring / Radar / Open) next to the controls tile |
+| Hard to debug | The app logged nothing | New activity log, tag `VisorWear` in logcat, with no secrets, questions or answers |
+
+## v0.8 — Watch talks to the glasses itself + smart switching (planned)
+**Decision: reuse Visor's AGPL code.** That's the proper route: it's proven on these glasses and keeps us in step with upstream.
+
+*Licence consequence:* visor-wear moves from Apache-2.0 to **AGPL-3.0** (allowed: Apache-2.0 code can go into an AGPL project, and you own this repo). The source must stay public, which it already is. Keep Visor's copyright headers on copied files.
+
+**How (in order)**
+1. Add Visor's `core:protocol`, `core:transport`, `core:session`, `core:identity` and `core:connection` (~11.7k lines) as a Git submodule pointing at `logix727/visor`, built as Gradle included builds. No copy-paste, so upstream fixes flow in.
+2. Check that they build for Wear OS (minSdk 31 for the watch module; the Pixel Watch 4 runs Wear OS 6 / API 36), then trim Android-phone-only bits behind an interface.
+3. Watch pairing: the glasses' owner key moves **only by your explicit action** (phone → watch, Keystore-encrypted, never in backups). This is the one place the private key is ever used.
+4. **Smart switching** (your request): one `GlassesLink` interface with two routes, *Phone* (today) and *Direct* (watch Bluetooth).
+   - **Auto (default):** use Phone while the phone is reachable and holds the glasses. Fall back to Direct when the phone is gone for more than about 20 s (left at home, airplane mode, out of range). Hand back when the phone returns.
+   - **Manual:** a toggle on the watch (Auto / Phone only / Watch only), also on the controls tile.
+   - **Only one owner at a time:** before Direct connects, the phone is told to let go (and vice versa), so the glasses never get two hosts fighting.
+   - The status line always shows the route: "via phone", "direct", or "LTE AI".
+5. Battery guard: Direct mode keeps Bluetooth active and costs watch battery. Show an estimate and drop back to Phone automatically when it's available.
+
+**Test checklist for v0.8:** phone in pocket → controls go via phone · phone in airplane mode → watch takes over in under 30 s, photo and ring work · phone back → hands back with no double connection · manual "Watch only" holds.
 
 ## Roadmap after v0.5
 

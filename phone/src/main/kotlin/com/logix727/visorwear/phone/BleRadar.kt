@@ -30,6 +30,18 @@ data class RadarHit(val name: String, val address: String, val rssi: Int, val at
 internal object BleRadar {
     private val GENERIC_NAMES = listOf("ray-ban", "rayban", "oakley", "meta")
 
+    /** Bluetooth SIG company IDs for Meta (Facebook / Meta Platforms Technologies). */
+    private val META_COMPANY_IDS = intArrayOf(0x01AB, 0x058E)
+
+    /** 16-bit service UUID registered to Meta Platforms Technologies. */
+    private val META_SERVICE = android.os.ParcelUuid.fromString("0000fd5f-0000-1000-8000-00805f9b34fb")
+
+    private fun looksLikeMeta(result: ScanResult): Boolean {
+        val record = result.scanRecord ?: return false
+        if (META_COMPANY_IDS.any { record.getManufacturerSpecificData(it) != null }) return true
+        return record.serviceUuids?.contains(META_SERVICE) == true || record.serviceData?.containsKey(META_SERVICE) == true
+    }
+
     @SuppressLint("MissingPermission")
     fun scan(context: Context, glassesName: String?): Flow<RadarHit> = callbackFlow {
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
@@ -51,9 +63,10 @@ internal object BleRadar {
                 val lower = name.lowercase()
                 val match = result.device.address in bonded ||
                     (glassesName != null && glassesName.isNotBlank() && lower.contains(glassesName.lowercase())) ||
-                    GENERIC_NAMES.any { lower.contains(it) }
+                    GENERIC_NAMES.any { lower.contains(it) } ||
+                    looksLikeMeta(result)
                 if (match) {
-                    trySend(RadarHit(name.ifBlank { result.device.address }, result.device.address, result.rssi, System.currentTimeMillis()))
+                    trySend(RadarHit(name.ifBlank { "Meta glasses" }, result.device.address, result.rssi, System.currentTimeMillis()))
                 }
             }
 

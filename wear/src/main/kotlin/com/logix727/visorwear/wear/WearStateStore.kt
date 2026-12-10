@@ -36,6 +36,7 @@ internal object WearStateStore {
     fun requestSurfacesUpdate(context: Context) {
         runCatching {
             TileService.getUpdater(context).requestUpdate(VisorTileService::class.java)
+            TileService.getUpdater(context).requestUpdate(FindTileService::class.java)
         }
         listOf(
             GlassesBatteryComplicationService::class.java,

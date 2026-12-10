@@ -5,4 +5,6 @@
     <string name="complication_label">Glasses Battery</string>
     <string name="complication_case_label">Glasses Case Battery</string>
     <string name="complication_status_label">Glasses Status</string>
+    <string name="find_tile_label">Find Glasses</string>
+    <string name="find_tile_description">Ring your glasses, hot/cold radar, last-seen place</string>
 </resources>

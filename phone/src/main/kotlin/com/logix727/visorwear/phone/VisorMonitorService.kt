@@ -171,6 +171,7 @@ class VisorMonitorService : Service() {
     }
 
     private suspend fun publish(message: String) {
+        EventLog.add(this, message)
         runCatching {
             VisorStatePublisher.publish(
                 this,
@@ -281,6 +282,7 @@ class VisorMonitorService : Service() {
     // region Session commands from the watch / phone UI
 
     private suspend fun handleSessionCommand(path: String, payload: ByteArray) {
+        EventLog.add(this, "Command ${path.substringAfterLast('/')}")
         val v = visor ?: withTimeoutOrNull(15_000L) {
             while (visor == null) delay(250)
             visor
@@ -296,6 +298,31 @@ class VisorMonitorService : Service() {
             WearPaths.CMD_LIVE_AI_START -> if (!PhoneRuntimeState.liveAiActive.value) startLiveAi(v, held)
             WearPaths.CMD_LIVE_AI_STOP -> stopLiveAi(announce = true)
             WearPaths.CMD_ASK, WearPaths.CMD_ASK_VISION -> ask(v, held, String(payload, Charsets.UTF_8).take(AiClient.MAX_QUESTION_CHARS), path == WearPaths.CMD_ASK_VISION)
+            WearPaths.CMD_SYNC -> publish(if (lastStatus != null) "Synced" else "Glasses not connected")
+            WearPaths.CMD_PHOTO ->
+                if (Scope.CAMERA !in held) publish("Photo needs Camera access — tap Set up on the phone")
+                else runCatching { withTimeout(15_000L) { v.camera.takePhoto() } }
+                    .onSuccess { publish("Photo captured") }
+                    .onFailure { publish("Photo failed: ${it.message ?: "glasses busy"}") }
+            WearPaths.CMD_VIDEO_START, WearPaths.CMD_VIDEO_STOP, WearPaths.CMD_VIDEO_TOGGLE -> {
+                val start = when (path) {
+                    WearPaths.CMD_VIDEO_START -> true
+                    WearPaths.CMD_VIDEO_STOP -> false
+                    else -> lastStatus?.recording != true
+                }
+                if (Scope.CAMERA !in held) publish("Video needs Camera access — tap Set up on the phone")
+                else runCatching { withTimeout(15_000L) { if (start) v.camera.startVideo() else v.camera.stopVideo() } }
+                    .onSuccess { publish(if (start) "Recording started" else "Recording stopped") }
+                    .onFailure { publish("Video failed: ${it.message ?: "glasses busy"}") }
+            }
+            WearPaths.CMD_RING_GLASSES ->
+                if (Scope.VOICE !in held) {
+                    publish("Ring needs Voice access — tap Set up on the phone")
+                } else {
+                    runCatching { LoudRing.ring(this, v, held) }
+                        .onSuccess { publish("Ringing glasses") }
+                        .onFailure { publish("Couldn't ring: glasses asleep or not connected — try Radar") }
+                }
             WearPaths.CMD_VIEWFINDER_START -> startViewfinder(v, held)
             WearPaths.CMD_VIEWFINDER_STOP -> stopViewfinder("Viewfinder stopped")
             WearPaths.CMD_SELECT_PAIR -> {
@@ -379,21 +406,48 @@ class VisorMonitorService : Service() {
         PhoneRuntimeState.viewfinderActive.value = true
         publish("Viewfinder on")
         viewfinderJob = serviceScope.launch {
-            val deadline = System.currentTimeMillis() + VIEWFINDER_MAX_MS
-            var failures = 0
-            while (isActive && System.currentTimeMillis() < deadline && failures < 5) {
-                val started = System.currentTimeMillis()
-                val frame = FrameGrabber.grab(this@VisorMonitorService, v, maxSide = 320, quality = 55)
-                if (frame == null) {
-                    failures++
-                } else {
-                    failures = 0
-                    val sent = VisorStatePublisher.sendToWatches(this@VisorMonitorService, WearPaths.VIEWFINDER_FRAME, frame)
-                    if (sent == 0) break
+            var sentAny = false
+            var reason = "Viewfinder ended"
+            val result = withTimeoutOrNull(VIEWFINDER_MAX_MS) {
+                runCatching {
+                    LiveFrames.jpegs(v, maxSide = 320, quality = 55, intervalMs = VIEWFINDER_INTERVAL_MS).collect { frame ->
+                        val sent = VisorStatePublisher.sendToWatches(this@VisorMonitorService, WearPaths.VIEWFINDER_FRAME, frame)
+                        if (sent == 0) throw kotlinx.coroutines.CancellationException("watch gone")
+                        if (!sentAny) {
+                            sentAny = true
+                            EventLog.add(this@VisorMonitorService, "Viewfinder streaming")
+                        }
+                    }
+                }.onFailure { e ->
+                    if (e !is kotlinx.coroutines.CancellationException) {
+                        reason = "Viewfinder: ${e.message ?: "camera unavailable"}"
+                        EventLog.add(this@VisorMonitorService, reason)
+                    }
                 }
-                delay((VIEWFINDER_INTERVAL_MS - (System.currentTimeMillis() - started)).coerceAtLeast(50))
             }
-            stopViewfinder(if (failures >= 5) "Viewfinder: camera unavailable" else "Viewfinder ended")
+            if (result == null) reason = "Viewfinder timed out (90 s limit)"
+            // Live video needs Wi-Fi Direct between phone and glasses. If that failed, fall back to
+            // still snapshots over Bluetooth: slower (a frame every few seconds) but it works anywhere.
+            if (!sentAny && result != null) {
+                EventLog.add(this@VisorMonitorService, "Live video failed — trying snapshots")
+                publish("Live video unavailable (phone Wi-Fi?) — using snapshots")
+                val deadline = System.currentTimeMillis() + VIEWFINDER_MAX_MS
+                var failures = 0
+                var frames = 0
+                while (isActive && System.currentTimeMillis() < deadline && failures < 3) {
+                    val frame = FrameGrabber.grab(this@VisorMonitorService, v, maxSide = 320, quality = 55)
+                    if (frame == null) {
+                        failures++
+                        EventLog.add(this@VisorMonitorService, "Snapshot failed ($failures)")
+                    } else {
+                        failures = 0
+                        if (frames++ == 0) EventLog.add(this@VisorMonitorService, "Snapshot viewfinder streaming")
+                        if (VisorStatePublisher.sendToWatches(this@VisorMonitorService, WearPaths.VIEWFINDER_FRAME, frame) == 0) break
+                    }
+                }
+                reason = if (frames == 0) "Viewfinder: glasses camera didn't respond" else "Viewfinder ended"
+            }
+            stopViewfinder(reason)
         }
     }
 
@@ -434,7 +488,7 @@ class VisorMonitorService : Service() {
         private const val EXTRA_PAYLOAD = "payload"
         private const val EXTRA_FROM_BACKGROUND = "from_background"
         private const val VIEWFINDER_MAX_MS = 90_000L
-        private const val VIEWFINDER_INTERVAL_MS = 700L
+        private const val VIEWFINDER_INTERVAL_MS = 400L
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running.asStateFlow()
