@@ -98,7 +98,7 @@ class PhoneMainActivity : ComponentActivity() {
 
 private val REQUIRED_SCOPES = setOf(Scope.STATE, Scope.CAMERA)
 private val REQUESTED_SCOPES = setOf(
-    Scope.STATE, Scope.CAMERA, Scope.VOICE, Scope.CONVERSATIONS, Scope.MICROPHONE, Scope.PAIRS, Scope.SETTINGS,
+    Scope.STATE, Scope.CAMERA, Scope.VOICE, Scope.CONVERSATIONS, Scope.MICROPHONE, Scope.PAIRS, Scope.SETTINGS, Scope.NOTIFY,
 )
 private const val VISOR_RELEASES = "https://github.com/macedonga/visor/releases/latest"
 
@@ -515,6 +515,13 @@ private fun PhoneScreen(activity: ComponentActivity) {
                 Button(onClick = { saveAi(ai) }, enabled = ai.apiKey.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                     Text("Save")
                 }
+                FilledTonalButton(
+                    onClick = {
+                        message = "Testing AI…"
+                        scope.launch { message = AiCheck.run(activity) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Test AI") }
                 TextButton(onClick = { showBackupImport = !showBackupImport }) {
                     Text(if (showBackupImport) "Hide backup import" else "Or: use the key from a Visor backup")
                 }
@@ -589,13 +596,6 @@ private fun PhoneScreen(activity: ComponentActivity) {
                     "Last disconnected ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at))} (${extras.lastPosture ?: "?"})",
                     style = MaterialTheme.typography.bodySmall,
                 )
-            }
-            val torchOn by PhoneTorch.on.collectAsState()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Flashlight")
-                Switch(checked = torchOn, onCheckedChange = {
-                    if (PhoneTorch.set(activity, it) == null) message = "Flashlight unavailable (camera in use?)"
-                })
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Alert me if I leave them behind")

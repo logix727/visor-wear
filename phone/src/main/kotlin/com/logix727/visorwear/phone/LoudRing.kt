@@ -25,6 +25,15 @@ internal object LoudRing {
         try {
             coroutineScope {
                 if (Scope.SETTINGS in held && maxedFor !== visor) launch { maxVolume(context, visor) }
+                // A notification chime plays at once; speech on the glasses takes a few seconds to start.
+                if (Scope.NOTIFY in held) launch {
+                    repeat(4) { i ->
+                        runCatching { visor.notify.post("visorwear-ring-$i", "Find my glasses", "Here!") }
+                            .onFailure { if (i == 0) EventLog.add(context, "Ring chime failed: ${it.message}") }
+                        delay(1_500)
+                    }
+                    repeat(4) { i -> runCatching { visor.notify.remove("visorwear-ring-$i") } }
+                }
                 repeat(3) {
                     withTimeout(10_000L) { visor.voice.speak(PHRASE) }
                     delay(300)

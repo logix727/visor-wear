@@ -8,16 +8,17 @@ Built on the [Visor Development Kit (VDK)](https://github.com/macedonga/visor-ki
 
 ## Features
 - **One tile** that adapts. Glasses and case battery are on top, and the buttons follow the situation:
-  - **Glasses awake:** Photo · Video (Stop while recording) · Ask · Light · Ring
-  - **Asleep or away:** Radar · Phone 🔦 · Ask · Retry
+  - **Glasses awake:** Photo · Video (Stop while recording) · Light / Ask · AI (Live AI on/off) · Ring
+  - **Asleep or away:** Radar / Ask · Retry
   - **Alarm ringing:** one big **Silence**
 
-  The edge button opens the phone app (**Fix** when setup needs you, **End Live AI** while it runs).
+  The edge button opens the watch app (**Fix** when setup needs you).
+- **Ask:** listens for one question on the **glasses' mic** and answers on the glasses. **Ask about what I see** adds a camera frame when Visor's Live is running.
 - **Glasses light:** the glasses have no flashlight and no LED command; their white LED lights only while the camera records. **Light** starts a short clip to switch the LED on, as a small light or a beacon to spot them in the dark. It goes off on the next tap or after 30 s, and each use leaves a short clip on the glasses.
 - **Watch face complications:** glasses battery, case battery, and a one-word status (`AI` / `REC` / `ON` / `CASE` / `OFF`).
 - **Watch app:**
   - Photo / Video / Ring Glasses
-  - **Glasses 💡** (glasses LED light) and **Phone 🔦** (your phone's torch, from the wrist).
+  - **Glasses 💡**: the glasses' LED as a light.
   - **Start/Stop Live AI**
   - **Ask (voice)**: questions you dictate on the watch are answered on the glasses.
   - **Ask About View**: same, but includes a frame from the glasses camera.
@@ -26,7 +27,6 @@ Built on the [Visor Development Kit (VDK)](https://github.com/macedonga/visor-ki
 - **Live AI (hands-free, works on VDK 0.1.3):** each sentence the wearer finishes, plus a fresh camera frame, goes to your AI provider. The answer is spoken through the glasses. Say "stop" to end it, or let it time out after 10 minutes of silence.
 - **AI providers:** Gemini, OpenAI, Claude, Groq, OpenRouter, Grok, or any OpenAI-compatible endpoint. The key is stored with Android Keystore encryption, or imported from a Visor backup.
 - **Forgotten-glasses alarm:** an all-day background monitor on the phone (`connectedDevice` foreground service that restarts after a reboot) saves a GPS fix the moment the glasses disconnect. If you then walk about 80 m away, **phone and watch ring a full alarm** until you tap Silence on either one; silencing one silences both. The alarm is a 2–4.5 kHz "finder chirp" at full alarm volume, even on silent. Glasses folded on your desk never set it off. Test it from Find my glasses → **Test alarm**.
-- **Phone flashlight:** a switch in the phone app, also controllable from the watch.
 - **Finding the glasses:** Ring Glasses (sets the glasses' volume to max and leaves it there), Last Seen Map, and a hot/cold **Bluetooth radar** on phone and watch. Closed glasses go into deep sleep and stop broadcasting, so Ring and radar only reach them when they're open; the alarm covers the closed case.
 - **Watch without the phone (v0.8):** the watch can talk to the glasses itself, using Visor's AGPL core, and switches between phone and watch automatically (Auto / Phone only / Watch only).
 - **Standalone (LTE) groundwork:** import an encrypted Visor backup on the phone, then send the profile to the watch. With the phone at home, the watch asks your AI over its own cellular link and reads the answer aloud. The direct BLE link from watch to glasses is the remaining v0.4 milestone.

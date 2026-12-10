@@ -71,6 +71,11 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.VisorWear" />
 
+        <!-- adb: su -c am broadcast -n com.logix727.visorwear/.phone.AiCheckReceiver (result in the event log) -->
+        <receiver
+            android:name=".AiCheckReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".AlarmSilenceReceiver"
             android:exported="false" />

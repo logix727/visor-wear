@@ -1,12 +1,12 @@
 package com.logix727.visorwear.wear
 
+import androidx.core.content.ContextCompat
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -126,49 +126,16 @@ private fun VisorWearScreen(activity: ComponentActivity, askNow: Boolean = false
 
     /** Runs an AI action, or says in plain words what is missing. */
     fun aiAction(action: () -> Unit) {
-        // A watch with its own AI copy can always answer (over LTE), even if the phone looks offline.
-        val blocker = SetupHint.aiBlocker(snap)?.takeUnless { WatchAi.available(activity) }
+        val blocker = SetupHint.aiBlocker(snap)
         if (blocker != null) busyMessage = blocker else action()
     }
 
-    var askWithVision by remember { mutableStateOf(false) }
-    var directAnswer by remember { mutableStateOf<String?>(null) }
-    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!text.isNullOrBlank()) {
-            scope.launch {
-                // Smart route: phone in reach → glasses answer through the phone.
-                // Phone away (LTE watch) → ask the AI directly from the watch and read it aloud here.
-                val viaPhone = WearCommandSender.phoneNearby(activity)
-                if (viaPhone || !WatchAi.available(activity)) {
-                    trigger(
-                        if (askWithVision) WearPaths.CMD_ASK_VISION else WearPaths.CMD_ASK,
-                        "“$text”",
-                        text.toByteArray(Charsets.UTF_8),
-                    )
-                } else {
-                    busyMessage = "No phone — asking over LTE…"
-                    WatchAi.ask(activity, text)
-                        .onSuccess { answer ->
-                            busyMessage = null
-                            directAnswer = answer
-                            WatchAi.speak(activity, answer)
-                        }
-                        .onFailure { busyMessage = "No connection — try again with signal" }
-                }
-            }
-        }
-    }
-
+    // Ask listens on the glasses' own mic (through the phone) and answers on the glasses.
     fun dictate(vision: Boolean) = aiAction {
-        askWithVision = vision
-        runCatching {
-            speech.launch(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_PROMPT, if (vision) "Ask about what you see" else "Ask anything"),
-            )
-        }.onFailure { busyMessage = "No speech input on this watch" }
+        trigger(
+            if (vision) WearPaths.CMD_ASK_VISION else WearPaths.CMD_ASK,
+            "Speak your question to the glasses…",
+        )
     }
 
     LaunchedEffect(askNow) { if (askNow) dictate(vision = false) }
@@ -246,7 +213,7 @@ private fun VisorWearScreen(activity: ComponentActivity, askNow: Boolean = false
                     FilledTonalButton(
                         onClick = { dictate(vision = false) },
                         modifier = Modifier.fillMaxWidth(),
-                        secondaryLabel = { Text("Say one question", style = MaterialTheme.typography.labelSmall) },
+                        secondaryLabel = { Text("Speak to your glasses", style = MaterialTheme.typography.labelSmall) },
                         label = { Text("Quick question") },
                     )
                 }
@@ -258,23 +225,8 @@ private fun VisorWearScreen(activity: ComponentActivity, askNow: Boolean = false
                             else ButtonDefaults.filledTonalButtonColors(),
                             modifier = Modifier.weight(1f),
                         ) { CenteredLabel(if (snap.glassesLightOn) "Light ✓" else "Glasses 💡") }
-                        FilledTonalButton(
-                            onClick = { trigger(WearPaths.CMD_PHONE_TORCH, if (snap.phoneTorchOn) "Phone light off…" else "Phone light on…") },
-                            colors = if (snap.phoneTorchOn) ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primary)
-                            else ButtonDefaults.filledTonalButtonColors(),
-                            modifier = Modifier.weight(1f),
-                        ) { CenteredLabel(if (snap.phoneTorchOn) "Phone ✓" else "Phone 🔦") }
                     }
                 }
-                directAnswer?.let { answer ->
-                    item {
-                        Card(onClick = { directAnswer = null }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Answer (LTE)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            Text(answer, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-
                 lastReplyCard(snap) { trigger(WearPaths.CMD_SYNC, "Refreshing…") }
 
                 item {
@@ -288,12 +240,6 @@ private fun VisorWearScreen(activity: ComponentActivity, askNow: Boolean = false
                         FilledTonalButton(onClick = { dictate(vision = true) }, modifier = Modifier.fillMaxWidth()) {
                             CenteredLabel("Ask about what I see")
                         }
-                    }
-                    item {
-                        FilledTonalButton(
-                            onClick = { activity.startActivity(Intent(activity, ViewfinderActivity::class.java)) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { CenteredLabel("Viewfinder") }
                     }
                     item {
                         FilledTonalButton(
@@ -333,12 +279,6 @@ private fun VisorWearScreen(activity: ComponentActivity, askNow: Boolean = false
                                 ) { CenteredLabel((pair.name ?: pair.serial) + if (pair.active) " ✓" else "") }
                             }
                         }
-                    }
-                    item {
-                        FilledTonalButton(
-                            onClick = { activity.startActivity(Intent(activity, StandaloneActivity::class.java)) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { CenteredLabel("Chat without phone") }
                     }
                     item {
                         FilledTonalButton(

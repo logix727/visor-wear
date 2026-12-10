@@ -34,7 +34,22 @@ data class AiConfig(
         get() = apiKey.isNotBlank() && model.isNotBlank() && resolvedBaseUrl().startsWith("https://")
 
     /** Visor's provider defaults (core/assistant/Providers.kt); a non-blank [baseUrl] always wins. */
-    fun resolvedBaseUrl(): String = baseUrl.trim().trimEnd('/').ifBlank {
+    fun resolvedBaseUrl(): String = customBaseUrl.ifBlank { defaultBaseUrl() }
+
+    /**
+     * [baseUrl] unless it is another known provider's address: Visor backups can keep the old provider's URL
+     * after switching (e.g. Gemini with api.openai.com), which sent the Google key to OpenAI.
+     */
+    private val customBaseUrl: String
+        get() {
+            val url = baseUrl.trim().trimEnd('/')
+            if (url.isBlank()) return ""
+            val host = runCatching { URL(url).host.lowercase() }.getOrNull() ?: return url
+            val known = KNOWN_HOSTS.entries.firstOrNull { host == it.value || host.endsWith("." + it.value) }
+            return if (known != null && !known.key.equals(provider, ignoreCase = true)) "" else url
+        }
+
+    private fun defaultBaseUrl(): String =
         when (provider.uppercase()) {
             "GEMINI" -> "https://generativelanguage.googleapis.com/v1beta/openai"
             "OPENAI", "CHATGPT" -> "https://api.openai.com/v1"
@@ -44,13 +59,27 @@ data class AiConfig(
             "GROQ" -> "https://api.groq.com/openai/v1"
             else -> ""
         }
-    }
 
     val isAnthropic: Boolean get() = provider.equals("CLAUDE", ignoreCase = true)
+
+    /**
+     * Gemini on Google's own API (`generateContent`, key in `x-goog-api-key`), like Visor. Its OpenAI-compatible
+     * endpoint refuses Google's newer `AQ.` keys with 401.
+     */
+    val isGeminiNative: Boolean get() = provider.equals("GEMINI", ignoreCase = true) && customBaseUrl.isBlank()
 
     fun toJson(): String = aiJson.encodeToString(serializer(), this)
 
     companion object {
+        private val KNOWN_HOSTS = mapOf(
+            "GEMINI" to "googleapis.com",
+            "OPENAI" to "api.openai.com",
+            "CLAUDE" to "api.anthropic.com",
+            "GROK" to "api.x.ai",
+            "OPENROUTER" to "openrouter.ai",
+            "GROQ" to "api.groq.com",
+        )
+
         fun fromJson(raw: String?): AiConfig =
             raw?.let { runCatching { aiJson.decodeFromString(serializer(), it) }.getOrNull() } ?: AiConfig()
     }
@@ -93,7 +122,9 @@ class AiClient(
         require(config.isUsable) { "AI provider not configured (set an API key on the phone)" }
         require(question.length <= MAX_QUESTION_CHARS) { "Question too long" }
         val system = listOf(systemHint, config.instructions).filter { it.isNotBlank() }.joinToString("\n\n")
-        val (url, body) = if (config.isAnthropic) {
+        val (url, body) = if (config.isGeminiNative) {
+            "$GEMINI_API/models/${config.model.removePrefix("models/")}:generateContent" to geminiBody(question, jpeg, history, system)
+        } else if (config.isAnthropic) {
             "${config.resolvedBaseUrl()}/messages" to anthropicBody(question, jpeg, history, system)
         } else {
             "${config.resolvedBaseUrl()}/chat/completions" to openAiBody(question, jpeg, history, system)
@@ -105,7 +136,9 @@ class AiClient(
             conn.readTimeout = 45_000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
-            if (config.isAnthropic) {
+            if (config.isGeminiNative) {
+                conn.setRequestProperty("x-goog-api-key", config.apiKey)
+            } else if (config.isAnthropic) {
                 conn.setRequestProperty("x-api-key", config.apiKey)
                 conn.setRequestProperty("anthropic-version", "2023-06-01")
             } else {
@@ -116,7 +149,7 @@ class AiClient(
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) error("AI request failed ($code): ${text.take(200)}")
-            return parseAnswer(text, config.isAnthropic)
+            return if (config.isGeminiNative) parseGemini(text) else parseAnswer(text, config.isAnthropic)
         } finally {
             conn.disconnect()
         }
@@ -151,6 +184,35 @@ class AiClient(
             }
         }
 
+    fun geminiBody(question: String, jpeg: ByteArray?, history: List<AiTurn>, system: String): JsonObject =
+        buildJsonObject {
+            if (system.isNotBlank()) {
+                putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", system) } } }
+            }
+            putJsonArray("contents") {
+                history.forEach { turn ->
+                    addJsonObject { put("role", "user"); putJsonArray("parts") { addJsonObject { put("text", turn.user) } } }
+                    addJsonObject { put("role", "model"); putJsonArray("parts") { addJsonObject { put("text", turn.assistant) } } }
+                }
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("parts") {
+                        if (jpeg != null) {
+                            addJsonObject {
+                                putJsonObject("inlineData") {
+                                    put("mimeType", "image/jpeg")
+                                    put("data", Base64.getEncoder().encodeToString(jpeg))
+                                }
+                            }
+                        }
+                        addJsonObject { put("text", question) }
+                    }
+                }
+            }
+            // Room for thinking (newer models think before answering) plus a short spoken answer.
+            putJsonObject("generationConfig") { put("maxOutputTokens", 2_000) }
+        }
+
     fun anthropicBody(question: String, jpeg: ByteArray?, history: List<AiTurn>, system: String): JsonObject =
         buildJsonObject {
             put("model", config.model)
@@ -182,6 +244,18 @@ class AiClient(
 
     companion object {
         const val MAX_QUESTION_CHARS = 2_000
+        const val GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
+
+        fun parseGemini(raw: String): String {
+            val root = aiJson.parseToJsonElement(raw).jsonObject
+            val text = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                ?.get("content")?.jsonObject?.get("parts")?.jsonArray
+                ?.mapNotNull { part ->
+                    val o = part.jsonObject
+                    if (o["thought"]?.jsonPrimitive?.contentOrNull == "true") null else o["text"]?.jsonPrimitive?.contentOrNull
+                }?.joinToString(" ")
+            return text?.trim()?.takeIf { it.isNotEmpty() } ?: error("AI returned no answer")
+        }
         const val DEFAULT_SYSTEM =
             "You are a hands-free assistant speaking through smart glasses. Answer in one to three short " +
                 "spoken sentences, no markdown. If an image is attached it is what the wearer is looking at."

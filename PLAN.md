@@ -19,6 +19,7 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 | **v0.7.0** | Watch radar (no phone needed), "Live AI on / recording" chip on the watch face, Expressive connected buttons, phone title-bar and connect-error fixes | Built, on devices | Pending |
 | **v0.7.1** | Fixes from the hardware test: ring via one connection + max volume, live-stream viewfinder, auto LTE Ask, smarter radar, Find tile, activity log | Built | Pending |
 | **v0.7.2** | Glasses and case battery as the tile headline | Built | Pending |
+| **v0.8.6** | **AI fixed** (Gemini now uses Google's native API, as Visor does; a leftover OpenAI address from the Visor backup was sending your Google key to OpenAI → 401), **Ask listens on the glasses**, Ring adds an instant glasses chime, Glasses light really switches off and Photo ends it first, Live AI back on the tile, edge button opens the watch app; removed: watch Gemini chat, phone-light toggles, watch viewfinder, Find tile | Built, AI verified on phone | Pending |
 | **v0.8.4** | **One adaptive tile** (awake: Photo/Video/Ask/Light/Ring; asleep: Radar/Phone light/Ask/Retry; alarm: Silence), **Glasses light** (LED via a 30 s clip), Find tile removed, edge button opens the phone app, watch screen flashlight removed | Built, installed | Pending |
 | **v0.8.3** | **Flashlight** (watch screen light, phone torch from app + watch), **new 2×2 tile** (Photo, Video, Ask, Light), Ask opens voice instantly, faster watch taps, Ring speaks immediately and ignores repeat taps, Live AI starts listening at once and stops waiting on a broken camera | Built, installed | Pending |
 | **v0.8.1** | Left-behind **alarm** (walk-away detection, finder chirp at full alarm volume, full-screen Silence on phone + watch, silencing syncs), Ring explains closed glasses, no more reconnect spam to the watch | Built, alarm untested | Pending |
@@ -171,6 +172,22 @@ What you reported, what was actually wrong, and what changed:
 - **Glasses light:** the LED lights only during capture (privacy rule, no LED command in the protocol), so Light records a clip of up to 30 s. It works through the phone or the watch's direct link.
 - **Ring** shows only while the glasses are awake: closed glasses can't hear it.
 - **Phone app** button on the tile edge opens the phone app via `RemoteActivityHelper` (`visorwear://open`).
+
+## v0.8.6 — Fixes from testing v0.8.4 (built)
+- **AI never worked:**
+  - **Cause:** the imported setting said Gemini, but its address was OpenAI's (left over in the Visor backup), so OpenAI refused the Google key (401). Everything then answered "couldn't reach the assistant".
+  - **Fix:** visor-wear now ignores another provider's leftover address and calls Gemini's native `generateContent`, like Visor.
+  - **Checked:** "Test AI" on the phone answered OK.
+  - **Easier to debug:** errors are spoken and logged in plain words, keys masked. adb check: `su -c am broadcast -n com.logix727.visorwear/.phone.AiCheckReceiver`.
+- **Ask** listens on the glasses' mic (one question, 15 s), not the watch: the watch's speech screen opened Gemini.
+- **Ring:**
+  - glasses notification chimes start at once (needs the new Notify scope: tap Set up in the phone app once)
+  - the spoken beeps follow; glasses speech takes a few seconds to start.
+- **Glasses light:** the off command is confirmed from the glasses' status and retried. Photo ends the light or recording first, then takes the photo. The LED blink pattern comes from the glasses' firmware.
+- **Removed:**
+  - watch "Chat without phone" (Gemini on the watch)
+  - the phone-light toggles: the OS has them
+  - the watch viewfinder: it needs Visor's Live, which fails with `join_failed` on this phone. It comes back when Live works.
 
 ## Next up (to do)
 1. **Live AI reliability:** measure the glasses' TTS delay. Use the phone's own speech recogniser if Visor's transcripts lag, and add a first-run explainer on the watch.

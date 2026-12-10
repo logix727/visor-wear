@@ -137,4 +137,12 @@ class SharedTest {
         assertEquals("phone", GlassesSnapshot.fromJson("{}").route)
         assertEquals("direct", GlassesSnapshot.fromJson(GlassesSnapshot(route = "direct").toJson()).route)
     }
+
+    @Test
+    fun staleOtherProviderUrlIsIgnored() {
+        val c = AiConfig(provider = "GEMINI", model = "gemini-2.5-flash", baseUrl = "https://api.openai.com/v1", apiKey = "k")
+        assertTrue(c.isGeminiNative)
+        val custom = AiConfig(provider = "OPENAI", baseUrl = "https://my.proxy.example/v1", apiKey = "k")
+        assertEquals("https://my.proxy.example/v1", custom.resolvedBaseUrl())
+    }
 }

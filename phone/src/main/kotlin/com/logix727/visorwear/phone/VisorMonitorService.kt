@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -282,9 +284,9 @@ class VisorMonitorService : Service() {
         if (lightJob?.isActive == true) {
             lightJob?.cancel()
             lightJob = null
-            runCatching { withTimeout(15_000L) { v.camera.stopVideo() } }
+            val stopped = stopRecording(v)
             PhoneRuntimeState.glassesLightOn.value = false
-            publish("Glasses light off")
+            publish(if (stopped) "Glasses light off" else "Glasses light: couldn't stop — tap Stop")
             return
         }
         when {
@@ -297,13 +299,28 @@ class VisorMonitorService : Service() {
                     publish("Glasses light on (30 s)")
                     lightJob = serviceScope.launch {
                         delay(GLASSES_LIGHT_MS)
-                        runCatching { withTimeout(15_000L) { v.camera.stopVideo() } }
+                        stopRecording(v)
                         PhoneRuntimeState.glassesLightOn.value = false
                         publish("Glasses light off")
                     }
                 }
                 .onFailure { publish("Glasses light failed: ${it.message ?: "glasses busy"}") }
         }
+    }
+
+    /** Stops a recording and checks the glasses really stopped; retries, since one stop can be missed. */
+    private suspend fun stopRecording(v: Visor): Boolean {
+        repeat(3) { attempt ->
+            runCatching { withTimeout(10_000L) { v.camera.stopVideo() } }
+                .onFailure { EventLog.add(this, "Stop video attempt ${attempt + 1}: ${it.message}") }
+            val t0 = System.currentTimeMillis()
+            while (System.currentTimeMillis() - t0 < 3_000L) {
+                delay(250)
+                val st = lastStatus
+                if (st?.recording != true) return true
+            }
+        }
+        return false
     }
 
     private var walkAwayJob: Job? = null
@@ -381,7 +398,16 @@ class VisorMonitorService : Service() {
             WearPaths.CMD_SYNC -> publish(if (lastStatus != null) "Synced" else "Glasses not connected")
             WearPaths.CMD_PHOTO ->
                 if (Scope.CAMERA !in held) publish("Photo needs Camera access — tap Set up on the phone")
-                else runCatching { withTimeout(15_000L) { v.camera.takePhoto() } }
+                else runCatching {
+                    // Photo just takes a photo: end the light (or a forgotten recording) first.
+                    if (lightJob?.isActive == true || lastStatus?.recording == true) {
+                        lightJob?.cancel()
+                        lightJob = null
+                        stopRecording(v)
+                        PhoneRuntimeState.glassesLightOn.value = false
+                    }
+                    withTimeout(15_000L) { v.camera.takePhoto() }
+                }
                     .onSuccess { publish("Photo captured") }
                     .onFailure { publish("Photo failed: ${it.message ?: "glasses busy"}") }
             WearPaths.CMD_GLASSES_LIGHT -> toggleGlassesLight(v, held)
@@ -460,8 +486,34 @@ class VisorMonitorService : Service() {
         publish("Live AI off")
     }
 
+    /** Ask with no text: listen for one question on the glasses' own mic, then answer on the glasses. */
     private suspend fun ask(v: Visor, held: Set<Scope>, question: String, withVision: Boolean) {
-        if (question.isBlank()) return
+        if (question.isBlank()) {
+            if (PhoneRuntimeState.liveAiActive.value) {
+                publish("Live AI is on — just talk")
+                return
+            }
+            if (Scope.MICROPHONE !in held) {
+                publish("Ask needs Microphone access — tap Set up on the phone")
+                return
+            }
+            if (lastStatus?.link?.id != "connected") {
+                publish("Glasses are closed or asleep — open them to ask")
+                return
+            }
+            publish("Listening on your glasses…")
+            val heard = withTimeoutOrNull(15_000L) {
+                v.voice.transcripts()
+                    .filter { !it.partial && it.text.isNotBlank() }
+                    .first().text.trim()
+            }
+            if (heard == null) {
+                publish("Didn't hear a question — tap Ask and speak")
+                return
+            }
+            ask(v, held, heard.take(AiClient.MAX_QUESTION_CHARS), withVision)
+            return
+        }
         val config = AssistantPrefs.load(this)
         if (!config.isUsable) {
             publish("Set an AI key in the phone app first")
@@ -469,10 +521,13 @@ class VisorMonitorService : Service() {
         }
         publish("Thinking…")
         val jpeg = if (withVision && Scope.CAMERA in held) FrameGrabber.grab(this, v, maxSide = 768) else null
+        if (withVision && jpeg == null) EventLog.add(this, "Ask about view: no camera frame (Visor Live not running), asking without it")
         val answer = runCatching {
             withContext(Dispatchers.IO) { AiClient(config).ask(question, jpeg) }
         }.getOrElse {
-            publish("AI error: ${it.message}")
+            val why = AiErrors.describe(it)
+            publish("AI error: $why")
+            if (Scope.VOICE in held) runCatching { v.voice.speak("Sorry, the AI isn't working. $why") }
             return
         }
         if (Scope.VOICE in held && lastStatus?.link?.id == "connected") {

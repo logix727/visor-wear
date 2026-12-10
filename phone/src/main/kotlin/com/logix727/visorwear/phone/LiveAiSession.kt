@@ -93,7 +93,11 @@ internal class LiveAiSession(
             withContext(Dispatchers.IO) {
                 withTimeout(40_000L) { AiClient(config).ask(question, jpeg, history.toList()) }
             }
-        }.getOrElse { "Sorry, I couldn't reach the assistant." }
+        }.getOrElse {
+            val why = AiErrors.describe(it)
+            EventLog.add(context, "Live AI error: $why")
+            "Sorry, the AI isn't working: $why"
+        }
         history.addLast(AiTurn(question, reply))
         while (history.size > 4) history.removeFirst()
         speak(reply)

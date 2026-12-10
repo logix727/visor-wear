@@ -27,13 +27,12 @@ private const val ACTION_LIVE_AI = "cmd_live_ai"
 private const val ACTION_SYNC = "cmd_sync"
 private const val ACTION_LIGHT = "cmd_glasses_light"
 private const val ACTION_RING = "cmd_ring"
-private const val ACTION_PHONE_LIGHT = "cmd_phone_light"
 private const val ACTION_SILENCE = "cmd_silence"
 
 /**
  * The one tile. Batteries on top, and buttons that follow the situation:
- * awake → Photo, Video, Ask, Light, Ring; asleep/away → Radar, Phone light, Ask, Retry;
- * alarm ringing → one big Silence. Edge button opens the phone app (or Fix / End Live AI).
+ * awake → Photo, Video, Light / Ask, Live AI, Ring; asleep/away → Radar / Ask, Retry;
+ * alarm ringing → one big Silence. Edge button opens the watch app.
  */
 class VisorTileService : Material3TileService() {
 
@@ -49,7 +48,6 @@ class VisorTileService : Material3TileService() {
             ACTION_SYNC -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_SYNC)
             ACTION_LIGHT -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_GLASSES_LIGHT)
             ACTION_RING -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_RING_GLASSES)
-            ACTION_PHONE_LIGHT -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_PHONE_TORCH)
             ACTION_SILENCE -> WatchAlarm.silence(this@VisorTileService, tellPhone = true, why = "tile")
         }
 
@@ -64,10 +62,9 @@ class VisorTileService : Material3TileService() {
         val pending = when (requestParams.currentState.lastClickableId) {
             ACTION_PHOTO -> "Taking photo…"
             ACTION_VIDEO -> if (before.recording) "Stopping video…" else "Starting video…"
-            ACTION_LIVE_AI -> "Ending Live AI…"
+            ACTION_LIVE_AI -> if (before.liveAiActive) "Ending Live AI…" else "Live AI on — just talk"
             ACTION_LIGHT -> if (before.glassesLightOn) "Light off…" else "Glasses light on…"
             ACTION_RING -> "Ringing…"
-            ACTION_PHONE_LIGHT -> "Phone light…"
             ACTION_SYNC -> "Checking…"
             else -> null
         }
@@ -122,6 +119,7 @@ class VisorTileService : Material3TileService() {
             )
             .build()
         val alarmOn = WatchAlarm.ringing.value != null
+        val aiBlocked = !snap.liveAiActive && SetupHint.aiBlocker(snap) != null
 
         val idle = ButtonColors(
             containerColor = colorScheme.secondaryContainer,
@@ -153,20 +151,19 @@ class VisorTileService : Material3TileService() {
                             when {
                                 alarmOn -> row(btn(ACTION_SILENCE, "SILENCE", danger))
                                 snap.link != "connected" -> grid(
-                                    listOf(
-                                        btn("tile_radar", "Radar", onClick = launch("tile_radar", WatchRadarActivity::class.java, null)),
-                                        btn(ACTION_PHONE_LIGHT, if (snap.phoneTorchOn) "Phone ✓" else "Phone 🔦", if (snap.phoneTorchOn) lit else idle),
-                                    ),
+                                    listOf(btn("tile_radar", "Radar", onClick = launch("tile_radar", WatchRadarActivity::class.java, null))),
                                     listOf(ask, btn(ACTION_SYNC, "Retry")),
                                 )
                                 else -> grid(
                                     listOf(
                                         btn(ACTION_PHOTO, "Photo"),
                                         if (snap.recording && !snap.glassesLightOn) btn(ACTION_VIDEO, "Stop", danger) else btn(ACTION_VIDEO, "Video"),
+                                        btn(ACTION_LIGHT, if (snap.glassesLightOn) "Off" else "Light", if (snap.glassesLightOn) lit else idle),
                                     ),
                                     listOf(
                                         ask,
-                                        btn(ACTION_LIGHT, if (snap.glassesLightOn) "Off" else "Light", if (snap.glassesLightOn) lit else idle),
+                                        if (aiBlocked) btn("tile_ai", "AI", onClick = openApp)
+                                        else btn(ACTION_LIVE_AI, if (snap.liveAiActive) "AI ✓" else "AI", if (snap.liveAiActive) lit else idle),
                                         btn(ACTION_RING, "Ring"),
                                     ),
                                 )
@@ -174,14 +171,8 @@ class VisorTileService : Material3TileService() {
                         },
                         bottomSlot = {
                             textEdgeButton(
-                                onClick = when {
-                                    hint != null -> openApp
-                                    snap.liveAiActive -> click(ACTION_LIVE_AI)
-                                    else -> launch("open_phone", OpenOnPhoneActivity::class.java, null)
-                                },
-                                labelContent = {
-                                    text(text = LayoutString(if (hint != null) "Fix" else if (snap.liveAiActive) "End Live AI" else "Phone app"))
-                                },
+                                onClick = openApp,
+                                labelContent = { text(text = LayoutString(if (hint != null) "Fix" else "Open")) },
                             )
                         },
                     ),
