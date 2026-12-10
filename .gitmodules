@@ -1,0 +1,4 @@
+[submodule "external/visor"]
+	path = external/visor
+	url = https://github.com/logix727/visor.git
+	branch = main

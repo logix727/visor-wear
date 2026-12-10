@@ -151,3 +151,12 @@ object VisorBackup {
     private fun JsonObject.int(k: String): Int? = runCatching { this[k]?.jsonPrimitive?.intOrNull }.getOrNull()
     private fun JsonObject.bool(k: String): Boolean? = runCatching { this[k]?.jsonPrimitive?.booleanOrNull }.getOrNull()
 }
+
+/** Wire format for handing one owner identity from the phone to the watch (direct link opt-in). */
+object IdentityTransfer {
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    fun encode(id: GlassesIdentity): ByteArray = json.encodeToString(GlassesIdentity.serializer(), id).toByteArray(Charsets.UTF_8)
+
+    fun decode(raw: ByteArray): GlassesIdentity = json.decodeFromString(GlassesIdentity.serializer(), String(raw, Charsets.UTF_8))
+}

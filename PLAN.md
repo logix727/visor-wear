@@ -18,7 +18,8 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 | **v0.5.1** | One-button setup, plain-language hints, Material 3 Expressive + Material You, themed icons, security pass | Built | Pending |
 | **v0.7.0** | Watch radar (no phone needed), "Live AI on / recording" chip on the watch face, Expressive connected buttons, phone title-bar and connect-error fixes | Built, on devices | Pending |
 | **v0.7.1** | Fixes from the hardware test: ring via one connection + max volume, live-stream viewfinder, auto LTE Ask, smarter radar, Find tile, activity log | Built | Pending |
-| **v0.8.0** | Watch talks to the glasses directly (reusing Visor's AGPL code) + smart auto/manual phone↔watch switching | Planned (AGPL chosen) | — |
+| **v0.7.2** | Glasses and case battery as the tile headline | Built | Pending |
+| **v0.8.0** | Watch talks to the glasses directly (Visor's AGPL core via submodule) + smart Auto / Phone only / Watch only switching; project relicensed AGPL-3.0 | Built, not yet tried on hardware | Pending |
 
 ### Review fixes applied to Antigravity's v0.2 work
 - CI failed on every push because `gradlew` was committed without its executable bit. Fixed with `git update-index --chmod=+x`.
@@ -143,7 +144,22 @@ What you reported, what was actually wrong, and what changed:
 | Tiles | One tile only | New **Find Glasses** tile (Ring / Radar / Open) next to the controls tile |
 | Hard to debug | The app logged nothing | New activity log, tag `VisorWear` in logcat, with no secrets, questions or answers |
 
-## v0.8 — Watch talks to the glasses itself + smart switching (planned)
+## v0.8 — Watch talks to the glasses itself + smart switching (built, needs hardware test)
+
+**What was built**
+- `external/visor` submodule (logix727/visor, `main`) included as a composite build; the watch links `core:connection`, `core:identity` and `core:transport`. Watch minSdk is now 31.
+- Watch `direct/`: `DirectLink` (GlassesConnection + Shutter, state → snapshot with `route = "direct"`), `DirectLinkService` (foreground `connectedDevice`, 20 s grace in Auto, checks every 15 s and hands back when the phone returns), `LinkSwitcher`, `LinkMode`.
+- The phone advertises the `visor_wear_phone` Wear capability. The watch gets `onCapabilityChanged` the moment the phone leaves or returns, so switching needs no polling while the phone is around.
+- Phone → More → **Watch without phone**: pick a Visor backup and enter its passphrase. The current owner identity goes straight to the watch, is never stored on the phone, and is sealed in the watch Keystore (alias `visorwear.identity`).
+- Watch → More → **Connection: Auto / Phone only / Watch only**, with "Now: via phone / direct from watch". The status line and tile show "direct".
+- In direct mode, Photo and Video run on the watch (Visor's `Shutter`). Live AI, Ask-through-glasses, Ring and the viewfinder still need the phone; the watch's own LTE AI covers Ask.
+- Licence: LICENSE is AGPL-3.0; README explains; CI checks out submodules; `install.ps1 -Local` initialises the submodule.
+
+**Known unknowns (only the glasses can answer)**
+- Whether the glasses accept a second Bluetooth host (the watch) with the same owner key without re-bonding. If they demand a bond, add a "Pair glasses to watch" step that uses Visor's setup bonding.
+- Visor on the phone keeps reconnecting while it's in range. Auto avoids the fight by only taking over when the phone is gone; "Watch only" with the phone nearby needs the phone's Bluetooth off.
+
+### Original plan
 **Decision: reuse Visor's AGPL code.** That's the proper route: it's proven on these glasses and keeps us in step with upstream.
 
 *Licence consequence:* visor-wear moves from Apache-2.0 to **AGPL-3.0** (allowed: Apache-2.0 code can go into an AGPL project, and you own this repo). The source must stay public, which it already is. Keep Visor's copyright headers on copied files.

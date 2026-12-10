@@ -83,4 +83,8 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`, which tests, builds sig
 See [PLAN.md](PLAN.md).
 
 ## License
-Apache License 2.0 — see [LICENSE](LICENSE).
+**AGPL-3.0** — see [LICENSE](LICENSE). Since v0.8 the watch app links Visor's glasses connection stack
+([macedonga/visor](https://github.com/macedonga/visor), AGPL-3.0, via the `external/visor` submodule), so the
+whole project is AGPL-3.0. Code before v0.8 was released under Apache-2.0, which is compatible.
+
+Clone with `git clone --recursive`, or run `git submodule update --init` after cloning.

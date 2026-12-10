@@ -56,7 +56,8 @@ class VisorTileService : Material3TileService() {
         }.orEmpty()
         val batteryText = "Glasses ${snap.battery?.let { "$it%" } ?: "--"}${if (snap.charging) "⚡" else ""} • Case ${snap.caseBattery?.let { "$it%" } ?: "--"}"
         // Batteries are the headline; the status (or the one thing to fix) goes underneath.
-        val metricsText = headerText + storageSuffix
+        val routeSuffix = if (snap.route == "direct") " • direct" else ""
+        val metricsText = headerText + routeSuffix + storageSuffix
 
         fun click(id: String) = ModifiersBuilders.Clickable.Builder()
             .setId(id)

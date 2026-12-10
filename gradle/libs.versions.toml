@@ -20,7 +20,7 @@ wearOngoing = "1.1.1"
 compileSdk = "37"
 targetSdk = "37"
 phoneMinSdk = "31"
-wearMinSdk = "30"
+wearMinSdk = "31"
 
 [libraries]
 visor-kit = { module = "com.macedonga.visor:kit", version.ref = "visorKit" }

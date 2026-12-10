@@ -37,6 +37,12 @@ object WearPaths {
     const val STANDALONE_PROFILE = "/visor/alert/standalone_profile"
 
     /** Commands whose work outlives a single message and are run inside the phone's monitor service. */
+    /** Phone → watch: the glasses owner identity, sent only when the user opts in to the direct link. */
+    const val WATCH_IDENTITY = "/visor/alert/watch_identity"
+
+    /** Wear capability the phone app advertises; the watch watches it to know when the phone is gone. */
+    const val CAPABILITY_PHONE = "visor_wear_phone"
+
     val SESSION_COMMANDS = setOf(
         CMD_LIVE_AI_TOGGLE, CMD_LIVE_AI_START, CMD_LIVE_AI_STOP,
         CMD_ASK, CMD_ASK_VISION, CMD_VIEWFINDER_START, CMD_VIEWFINDER_STOP, CMD_SELECT_PAIR, CMD_RING_GLASSES,

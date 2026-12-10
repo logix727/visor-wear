@@ -65,6 +65,7 @@ import com.logix727.visorwear.shared.AiConfig
 import com.logix727.visorwear.shared.AiPresets
 import com.logix727.visorwear.shared.InvalidBackupException
 import com.logix727.visorwear.shared.StandaloneProfile
+import com.logix727.visorwear.shared.IdentityTransfer
 import com.logix727.visorwear.shared.VisorBackup
 import com.logix727.visorwear.shared.WearPaths
 import com.logix727.visorwear.shared.WrongPassphraseException
@@ -180,6 +181,9 @@ private fun PhoneScreen(activity: ComponentActivity) {
     var showAiEditor by remember { mutableStateOf(!ai.isUsable) }
     var showBackupImport by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
+    // True while the backup picker is open to hand the owner key to the watch (not for AI import).
+    var backupForWatch by remember { mutableStateOf(false) }
+    var watchPassphrase by remember { mutableStateOf("") }
     var passphrase by remember { mutableStateOf("") }
 
     var radarJob by remember { mutableStateOf<Job?>(null) }
@@ -299,7 +303,9 @@ private fun PhoneScreen(activity: ComponentActivity) {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             message = "Opening backup…"
-            val pass = passphrase.toCharArray()
+            val forWatch = backupForWatch
+            backupForWatch = false
+            val pass = (if (forWatch) watchPassphrase else passphrase).toCharArray()
             runCatching {
                 withContext(Dispatchers.Default) {
                     val raw = activity.contentResolver.openInputStream(uri)?.use { input ->
@@ -316,6 +322,21 @@ private fun PhoneScreen(activity: ComponentActivity) {
                     VisorBackup.toProfile(VisorBackup.open(raw, pass))
                 }
             }.onSuccess { imported ->
+                if (forWatch) {
+                    // Direct link opt-in: send the one owner identity straight to the watch.
+                    // It is never stored on the phone, and the watch seals it in its Keystore.
+                    val id = imported.currentIdentity
+                    watchPassphrase = ""
+                    message = when {
+                        id == null || id.privateKeyPemB64.isBlank() || id.glassesAddress.isBlank() ->
+                            "That backup has no glasses key — in Visor, export with keys included"
+                        VisorStatePublisher.sendToWatches(activity, WearPaths.WATCH_IDENTITY, IdentityTransfer.encode(id)) > 0 ->
+                            "Watch can now reach your glasses directly when your phone is away"
+                        else -> "Watch not reachable — open Visor Wear on the watch and try again"
+                    }
+                    EventLog.add(activity, "Direct link key sent to watch: ${id != null}")
+                    return@onSuccess
+                }
                 // Keep only what we use: Visor already holds the glasses owner keys, so don't copy them.
                 val profile = imported.copy(
                     identities = imported.identities.map { it.copy(privateKeyPemB64 = "", devicePublicKeyB64 = null) },
@@ -626,6 +647,30 @@ private fun PhoneScreen(activity: ComponentActivity) {
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (monitorRunning) "Pause background connection" else "Resume background connection") }
+            }
+            SectionCard("Watch without phone") {
+                Text(
+                    "Let the watch connect to your glasses itself when your phone is away (Photo, Video, battery). " +
+                        "This copies your glasses' owner key from a Visor backup to the watch, where it's locked in the " +
+                        "watch's secure storage. It's not kept on this phone. Only do this on your own watch.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = watchPassphrase,
+                    onValueChange = { watchPassphrase = it },
+                    label = { Text("Visor backup passphrase") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FilledTonalButton(
+                    onClick = {
+                        backupForWatch = true
+                        pickBackup.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+                    },
+                    enabled = watchPassphrase.isNotBlank() && watchNodes.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Pick Visor backup → send to watch") }
             }
         }
         Spacer(Modifier.height(4.dp))

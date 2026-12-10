@@ -32,6 +32,13 @@ if (-not (Get-Command adb -ErrorAction SilentlyContinue)) {
 $work = Join-Path $env:TEMP "visor-wear-install"
 New-Item -ItemType Directory -Force $work | Out-Null
 if ($Local) {
+    # The watch links Visor's connection code from the external/visor submodule.
+    git -C $PSScriptRoot submodule update --init --recursive
+    $visorProps = Join-Path $PSScriptRoot "external\visor\local.properties"
+    $ourProps = Join-Path $PSScriptRoot "local.properties"
+    if ((Test-Path $ourProps) -and -not (Test-Path $visorProps)) {
+        Get-Content $ourProps | Where-Object { $_ -like "sdk.dir=*" } | Set-Content $visorProps
+    }
     & "$PSScriptRoot\gradlew.bat" :phone:assembleDebug :wear:assembleDebug
     $phoneApk = "$PSScriptRoot\phone\build\outputs\apk\debug\phone-debug.apk"
     $watchApk = "$PSScriptRoot\wear\build\outputs\apk\debug\wear-debug.apk"

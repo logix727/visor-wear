@@ -44,6 +44,8 @@ data class GlassesSnapshot(
     val aiReady: Boolean = false,
     /** Phone background monitor is running (Live AI / viewfinder / alerts need it). */
     val monitorOn: Boolean = false,
+    /** How the watch reaches the glasses right now: "phone", "direct" (watch Bluetooth) or "lte" (AI only). */
+    val route: String = "phone",
     val updatedAtMs: Long = 0L,
     val lastStatusMessage: String = "Waiting for phone sync",
 ) {

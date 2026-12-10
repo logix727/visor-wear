@@ -51,6 +51,9 @@ import com.google.android.gms.wearable.Wearable
 import com.logix727.visorwear.shared.GlassesSnapshot
 import com.logix727.visorwear.shared.SetupHint
 import com.logix727.visorwear.shared.WearPaths
+import com.logix727.visorwear.wear.direct.DirectLink
+import com.logix727.visorwear.wear.direct.LinkMode
+import com.logix727.visorwear.wear.direct.LinkSwitcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -72,6 +75,10 @@ private fun VisorWearScreen(activity: ComponentActivity) {
     var showMore by remember { mutableStateOf(false) }
 
     val askNotifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    var linkMode by remember { mutableStateOf(LinkMode.get(activity)) }
+    val directActive by DirectLink.active.collectAsState()
+    LaunchedEffect(Unit) { LinkSwitcher.evaluate(activity, "app opened") }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -182,6 +189,7 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                                 text = busyMessage ?: hint ?: when {
                                     snap.liveAiActive -> "Live AI listening — just talk"
                                     snap.recording -> "Recording"
+                                    directActive -> "Ready · direct from watch"
                                     else -> "Ready"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -303,6 +311,25 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                             onClick = { activity.startActivity(Intent(activity, StandaloneActivity::class.java)) },
                             modifier = Modifier.fillMaxWidth(),
                         ) { CenteredLabel("Chat without phone") }
+                    }
+                    item {
+                        FilledTonalButton(
+                            onClick = {
+                                val next = linkMode.next()
+                                LinkMode.set(activity, next)
+                                linkMode = next
+                                busyMessage = when {
+                                    next == LinkMode.PHONE -> "Glasses always go through your phone"
+                                    !DirectLink.hasIdentity(activity) -> "${next.label}: first send the glasses key from the phone (More → Watch without phone)"
+                                    next == LinkMode.WATCH -> "Watch only: turn Bluetooth off on the phone so Visor lets go"
+                                    else -> "Auto: phone when it's near, watch when it's away"
+                                }
+                                scope.launch { LinkSwitcher.evaluate(activity, "mode changed") }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            secondaryLabel = { Text(if (directActive) "Now: direct from watch" else "Now: via phone", style = MaterialTheme.typography.labelSmall) },
+                            label = { Text("Connection: ${linkMode.label}") },
+                        )
                     }
                 }
             }

@@ -125,4 +125,16 @@ class SharedTest {
         assertEquals("A B", AiClient.parseAnswer("""{"content":[{"type":"text","text":"A"},{"type":"text","text":"B"}]}""", anthropic = true))
         assertFailsWith<IllegalStateException> { AiClient.parseAnswer("""{"choices":[]}""", anthropic = false) }
     }
+
+    @Test
+    fun identityTransferRoundTrip() {
+        val id = GlassesIdentity(serial = "1WMH1234", glassesAddress = "AA:BB:CC:DD:EE:FF", privateKeyPemB64 = "UEVN", provenance = "change-owner")
+        assertEquals(id, IdentityTransfer.decode(IdentityTransfer.encode(id)))
+    }
+
+    @Test
+    fun snapshotRouteDefaultsToPhone() {
+        assertEquals("phone", GlassesSnapshot.fromJson("{}").route)
+        assertEquals("direct", GlassesSnapshot.fromJson(GlassesSnapshot(route = "direct").toJson()).route)
+    }
 }
