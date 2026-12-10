@@ -29,6 +29,7 @@ internal object WearStateStore {
             .putString(KEY_JSON, snapshot.toJson())
             .apply()
         _state.value = snapshot
+        runCatching { WearOngoing.update(context, snapshot) }
         requestSurfacesUpdate(context)
     }
 

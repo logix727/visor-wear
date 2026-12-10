@@ -234,6 +234,12 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                             modifier = Modifier.fillMaxWidth(),
                         ) { CenteredLabel("Ring glasses") }
                     }
+                    item {
+                        FilledTonalButton(
+                            onClick = { activity.startActivity(Intent(activity, WatchRadarActivity::class.java)) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { CenteredLabel("Find nearby (radar)") }
+                    }
                     val lat = snap.lastSeenLat
                     val lon = snap.lastSeenLon
                     if (lat != null && lon != null) {

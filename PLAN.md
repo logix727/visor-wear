@@ -16,7 +16,8 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 | **v0.4.0** | Standalone LTE mode | **Partial.** Backup import, encrypted profile on the watch, and AI questions over LTE are built. **The direct BLE link to the glasses is not started.** | Pending |
 | **v0.5.0** | Release pipeline, more complications, BLE hot/cold radar, unit tests, monitor hardening | Built | Pending |
 | **v0.5.1** | One-button setup, plain-language hints, Material 3 Expressive + Material You, themed icons, security pass | Built | Pending |
-| **v0.6.0** | Direct BLE glasses session on the watch, native Live AI, storage readout | Planned | — |
+| **v0.7.0** | Watch radar (no phone needed), "Live AI on / recording" chip on the watch face, Expressive connected buttons, phone title-bar and connect-error fixes | Built, on devices | Pending |
+| **v0.8.0** | Direct BLE glasses session on the watch, native Live AI, storage readout | Planned (licence decision) | — |
 
 ### Review fixes applied to Antigravity's v0.2 work
 - CI failed on every push because `gradlew` was committed without its executable bit. Fixed with `git update-index --chmod=+x`.
@@ -120,6 +121,13 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
   | Secrets at rest | — | AI key and profile in Android Keystore AES-GCM on phone and watch; `allowBackup=false`; no logging anywhere in the app |
   | **Release signing falls back to a per-run debug key on CI** | Medium (updates) | **Open.** Each CI release would get a different key, so updates fail and need a reinstall. Fix: generate one release keystore and add the four `VISOR_WEAR_*` secrets |
 
+## v0.7.0 — Built
+- **Watch radar** (More → *Find nearby (radar)*): the watch scans for the glasses itself and buzzes faster as you get closer. Works with the phone left at home.
+- **Ongoing activity chip:** while Live AI is listening or the glasses are recording, a chip shows on the watch face and in recents; tap it to return.
+- **Expressive buttons on the phone:** the Live AI button and the Ring / Map / Radar connected group change shape when pressed (Material 3 Expressive).
+- **Fixes from on-device testing:** the old system title bar showed above the app (double "Visor Wear"); a harmless reconnect was shown as "Can't reach Visor: The coroutine scope left the composition".
+- **Moved to v0.8:** the direct watch-to-glasses Bluetooth session. Visor's connection stack is ~11,700 lines across `core:protocol`, `transport`, `session`, `identity` and `connection` (AGPL-3.0). Reusing it makes the watch app AGPL; writing a clean-room client is a much bigger job. That's your call.
+
 ## Roadmap after v0.5
 
 **Next up (small, high value)**
@@ -138,7 +146,7 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 9. Lint clean-up (KTX `edit {}` / `toUri()`, `WearRecents` flags).
 10. Optional Play internal-testing track, so the watch app installs itself from the phone.
 
-**Separate project — Pixel-themed Visor fork** (`C:\dev\pixel11\visor-fork`, `logix727/visor`, AGPL-3.0, `upstream` = macedonga/visor)
+**Separate project — Pixel-themed Visor fork** (`C:\dev\visor-fork`, `logix727/visor`, AGPL-3.0, `upstream` = macedonga/visor)
 11. Material 3 Expressive theme with Material You dynamic colour (Visor has no dynamic colour today), a themed monochrome icon, and edge-to-edge screens.
 12. Keep the fork rebased on upstream; offer the theming upstream as an opt-in setting so the fork doesn't drift.
 

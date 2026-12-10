@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package com.logix727.visorwear.phone
 
 import android.Manifest
@@ -27,8 +29,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -348,10 +353,19 @@ private fun PhoneScreen(activity: ComponentActivity) {
             Wearable.getNodeClient(activity).connectedNodes.await().map { it.displayName }
         }.getOrDefault(emptyList())
         if (!installed) return@LaunchedEffect
-        runCatching {
+        try {
             val conn = visor ?: withTimeout(10_000L) { Visor.connect(activity) }.also { visor = it }
             heldScopes = conn.scopes()
-        }.onFailure { message = "Can't reach Visor: ${it.message}" }
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            message = "Visor didn't answer — open Visor once, then come back"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Screen recomposed or closed mid-connect: drop the half-made connection, nothing to show.
+            visor = null
+            throw e
+        } catch (e: Exception) {
+            visor = null
+            message = "Can't reach Visor: ${e.message}"
+        }
     }
 
     LaunchedEffect(lastEvent) {
@@ -378,6 +392,7 @@ private fun PhoneScreen(activity: ComponentActivity) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .safeDrawingPadding()
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
@@ -435,6 +450,7 @@ private fun PhoneScreen(activity: ComponentActivity) {
         if (aiSaved && minimumOk) {
             Button(
                 onClick = { VisorMonitorService.command(activity, WearPaths.CMD_LIVE_AI_TOGGLE, ByteArray(0), fromBackground = false) },
+                shapes = ButtonDefaults.shapes(),
                 colors = if (liveAiActive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
                 modifier = Modifier.fillMaxWidth().height(56.dp),
             ) { Text(if (liveAiActive) "Stop Live AI" else "Start Live AI — just talk") }
@@ -504,8 +520,10 @@ private fun PhoneScreen(activity: ComponentActivity) {
 
         // ---------- Find my glasses ----------
         SectionCard("Find my glasses") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Expressive connected button group: shapes morph when pressed.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
                 FilledTonalButton(
+                    shapes = ButtonDefaults.shapes(ButtonGroupDefaults.connectedLeadingButtonShape, ButtonGroupDefaults.connectedLeadingButtonPressShape),
                     onClick = {
                         scope.launch {
                             val v = visor ?: return@launch
@@ -520,11 +538,13 @@ private fun PhoneScreen(activity: ComponentActivity) {
                 val lat = extras.lastSeenLat
                 val lon = extras.lastSeenLon
                 FilledTonalButton(
+                    shapes = ButtonDefaults.shapes(RoundedCornerShape(8.dp), ButtonGroupDefaults.connectedMiddleButtonPressShape),
                     onClick = { openUrl("geo:$lat,$lon?q=$lat,$lon(Glasses)") },
                     enabled = lat != null && lon != null,
                     modifier = Modifier.weight(1f),
                 ) { Text("Map") }
                 FilledTonalButton(
+                    shapes = ButtonDefaults.shapes(ButtonGroupDefaults.connectedTrailingButtonShape, ButtonGroupDefaults.connectedTrailingButtonPressShape),
                     onClick = {
                         if (radarJob?.isActive == true) {
                             radarJob?.cancel()

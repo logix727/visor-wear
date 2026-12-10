@@ -1,0 +1,7 @@
+<resources>
+    <!-- Window-only theme: Compose draws everything; no legacy title bar. -->
+    <style name="Theme.VisorWear" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
