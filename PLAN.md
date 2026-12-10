@@ -19,6 +19,7 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 | **v0.7.0** | Watch radar (no phone needed), "Live AI on / recording" chip on the watch face, Expressive connected buttons, phone title-bar and connect-error fixes | Built, on devices | Pending |
 | **v0.7.1** | Fixes from the hardware test: ring via one connection + max volume, live-stream viewfinder, auto LTE Ask, smarter radar, Find tile, activity log | Built | Pending |
 | **v0.7.2** | Glasses and case battery as the tile headline | Built | Pending |
+| **v0.8.1** | Left-behind **alarm** (walk-away detection, finder chirp at full alarm volume, full-screen Silence on phone + watch, silencing syncs), Ring explains closed glasses, no more reconnect spam to the watch | Built, alarm untested | Pending |
 | **v0.8.0** | Watch talks to the glasses directly (Visor's AGPL core via submodule) + smart Auto / Phone only / Watch only switching; project relicensed AGPL-3.0 | Built, not yet tried on hardware | Pending |
 
 ### Review fixes applied to Antigravity's v0.2 work
@@ -143,6 +144,38 @@ What you reported, what was actually wrong, and what changed:
 | No app in the launcher | (You found it) | — |
 | Tiles | One tile only | New **Find Glasses** tile (Ring / Radar / Open) next to the controls tile |
 | Hard to debug | The app logged nothing | New activity log, tag `VisorWear` in logcat, with no secrets, questions or answers |
+
+## v0.8.1 — Forgotten-glasses alarm (built)
+- **Walk-away detection:** when the glasses disconnect, the phone saves where it is, then checks its location (every 30 s for 30 min, then every 2 min, for up to 3 h). It alarms once it's more than about 80 m away twice in a row (more if GPS is fuzzy). Glasses folded on your desk never trigger it. The old "I'm home" safe zone is gone: distance does that job, and leaving the glasses at home still alarms once you walk off.
+- **The alarm:** a generated *finder chirp* (three fast 2 → 4.5 kHz sweeps per second, where hearing is most sensitive; sweeps with hard onsets are the easiest sound to locate). Plays on the alarm stream at max volume (restored afterwards), even on silent / DND, with continuous vibration and a full-screen **Silence** screen on the phone and the watch. Silencing either side silences both; the glasses reconnecting silences it too; 10 min safety cap.
+- Phone → Find my glasses → **Test alarm (phone + watch)**. On Android 14+, allow "full-screen alerts" once (the app offers the button).
+- **Ring** now says "Glasses are closed or asleep — can't ring" instead of failing. Closed glasses go into deep sleep and stop broadcasting, so ring and radar can't reach them. That's the glasses' firmware; the alarm is what covers it.
+- Visor retries the connection every ~13 s while the glasses are folded. The phone no longer forwards each retry to the watch, which was waking the watch, tile and complications 5× a minute.
+
+## Next up — your feedback from v0.8 testing (to do)
+1. **Watch commands feel slow and laggy.** Measure tap → glasses latency. Then:
+   - cache the phone's node ID instead of looking it up on every tap
+   - send commands with high priority / `CapabilityClient`
+   - show the result on the watch right away (optimistic UI), then confirm
+   - skip the extra full-state publish after each command.
+
+   Target: under 1 s for Photo.
+2. **Tile redesign** ("3 buttons is lame", "what does AI even do?"):
+   - glasses + case battery as a big ring/arc
+   - one large primary button that adapts: Photo, Stop recording, or Live AI when it's on
+   - a clearly labelled **Ask** (one question) instead of the vague "AI"
+   - **Find** and **Flashlight** as secondary chips
+   - an icon per action
+   - a second "Live AI" tile only if you want hands-free conversation.
+3. **What the AI button does:** it toggles *Live AI*, a hands-free conversation: you just talk and the glasses answer, using the camera. On hardware it's unreliable. Fix it or replace it with Ask, and add a short first-run explainer on the watch.
+4. **Flashlight everywhere:**
+   - **watch:** full-brightness white screen, from a tile chip and the app, held while the screen is on
+   - **phone:** the camera torch (`CameraManager.setTorchMode`) from the app, the alarm screen and the watch (remote "light up my phone" to find it in the dark)
+   - **glasses:** the capture LED isn't controllable through Visor's kit (privacy LED). Check the protocol, but don't fake it
+   - **left-behind alarm:** optional strobe on the phone torch while it rings.
+5. **Viewfinder:** still blocked on Visor's Live Wi-Fi Direct join; test Live inside Visor itself.
+6. **Direct link:** send the key (phone → More → Watch without phone) and run the v0.8 test checklist.
+7. **Release signing key** (needs your OK to create GitHub secrets).
 
 ## v0.8 — Watch talks to the glasses itself + smart switching (built, needs hardware test)
 

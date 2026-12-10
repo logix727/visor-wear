@@ -25,6 +25,10 @@ class VisorBridgeService : WearableListenerService() {
         val path = messageEvent.path
         LeftBehindPrefs.markWatchSeen(this)
         EventLog.add(this, "Watch sent ${path.substringAfterLast('/')}")
+        if (path == WearPaths.CMD_ALARM_SILENCE) {
+            LeftBehindAlarm.silence(this, tellWatch = false, why = "watch")
+            return
+        }
         // One shared Visor connection: while the background connection runs, it handles everything.
         if (path in WearPaths.SESSION_COMMANDS || VisorMonitorService.running.value) {
             // Long-running work lives in the monitor service, which owns the Visor connection.

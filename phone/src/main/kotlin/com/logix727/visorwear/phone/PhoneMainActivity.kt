@@ -548,6 +548,10 @@ private fun PhoneScreen(activity: ComponentActivity) {
                     onClick = {
                         scope.launch {
                             val v = visor ?: return@launch
+                            if (status?.link?.id != "connected") {
+                                message = "Glasses are closed or asleep — they can't ring until opened. Use Map."
+                                return@launch
+                            }
                             runCatching { LoudRing.ring(activity, v, heldScopes) }
                                 .onSuccess { message = "Ringing glasses" }
                                 .onFailure { message = "Glasses not connected — try the map or radar" }
@@ -592,17 +596,40 @@ private fun PhoneScreen(activity: ComponentActivity) {
                     LeftBehindPrefs.setAlertsEnabled(activity, it)
                 })
             }
-            TextButton(onClick = {
-                if (safeZone != null) {
-                    LeftBehindPrefs.clearSafeZone(activity)
-                    safeZone = null
-                    message = "Home cleared"
-                } else if (activity.granted(Manifest.permission.ACCESS_FINE_LOCATION) || activity.granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                    saveSafeZoneHere()
-                } else {
-                    askLocationForSafeZone.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                }
-            }) { Text(if (safeZone != null) "Home set — tap to clear" else "I'm home — don't alert here") }
+            Text(
+                "If your glasses disconnect and you then walk about 80 m away, your phone and watch ring a loud " +
+                    "alarm (even on silent) until you tap Silence. Leaving them on your desk at home won't set it off.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val nm = activity.getSystemService(android.app.NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 34 && nm?.canUseFullScreenIntent() == false) {
+                TextButton(onClick = {
+                    runCatching {
+                        activity.startActivity(
+                            Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${activity.packageName}")),
+                        )
+                    }
+                }) { Text("Allow the alarm to show over the lock screen") }
+            }
+            FilledTonalButton(
+                onClick = {
+                    LeftBehindAlarm.start(
+                        activity,
+                        com.logix727.visorwear.shared.LeftBehindAlert(
+                            glassesName = status?.name ?: "Glasses",
+                            posture = "test",
+                            disconnectedAtMs = System.currentTimeMillis(),
+                            lat = extras.lastSeenLat,
+                            lon = extras.lastSeenLon,
+                            battery = status?.battery,
+                        ).also { alert ->
+                            scope.launch { runCatching { VisorStatePublisher.sendLeftBehindAlert(activity, alert) } }
+                        },
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Test alarm (phone + watch)") }
         }
 
         // ---------- Everything else ----------

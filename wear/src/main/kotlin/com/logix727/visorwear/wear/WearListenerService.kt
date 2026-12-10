@@ -53,8 +53,9 @@ class WearListenerService : WearableListenerService() {
         when (messageEvent.path) {
             WearPaths.ALERT_LEFT_BEHIND -> {
                 val alert = LeftBehindAlert.fromJson(String(messageEvent.data, Charsets.UTF_8))
-                WearNotifications.showLeftBehind(this, alert)
+                WatchAlarm.start(this, alert)
             }
+            WearPaths.ALERT_ALARM_SILENCED -> WatchAlarm.silence(this, tellPhone = false, why = "phone")
             WearPaths.VIEWFINDER_FRAME -> WearViewfinderStore.onFrame(messageEvent.data)
             WearPaths.VIEWFINDER_ENDED -> WearViewfinderStore.onEnded()
             WearPaths.WATCH_IDENTITY -> {

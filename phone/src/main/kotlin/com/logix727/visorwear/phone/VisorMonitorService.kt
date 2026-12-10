@@ -63,6 +63,7 @@ class VisorMonitorService : Service() {
     @Volatile private var lastGlassesName = "Visor Glasses"
     @Volatile private var lastBattery: Int? = null
     @Volatile private var lastStatus: GlassesStatus? = null
+    @Volatile private var lastPublishedKey: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -142,7 +143,7 @@ class VisorMonitorService : Service() {
                         launch {
                             runCatching {
                                 conn.glasses.pairs.collect { list ->
-                                    PhoneRuntimeState.pairs.value = list.map {
+                                    val next = list.map {
                                         PairInfo(
                                             serial = it.serial,
                                             name = it.name,
@@ -152,7 +153,11 @@ class VisorMonitorService : Service() {
                                             lastSeenMs = it.lastSeen,
                                         )
                                     }
-                                    publish("Pairs updated")
+                                    // Visor re-sends the list on every reconnect try; only tell the watch about real changes.
+                                    val changed = next.map { it.copy(lastSeenMs = null) } !=
+                                        PhoneRuntimeState.pairs.value.map { it.copy(lastSeenMs = null) }
+                                    PhoneRuntimeState.pairs.value = next
+                                    if (changed) publish("Pairs updated")
                                 }
                             }
                         }
@@ -207,6 +212,9 @@ class VisorMonitorService : Service() {
             debounceJob?.cancel()
             debounceJob = null
             PhoneNotifications.cancelLeftBehind(this)
+            walkAwayJob?.cancel()
+            walkAwayJob = null
+            LeftBehindAlarm.silence(this, tellWatch = true, why = "glasses reconnected")
         } else if (status.link.id == "disconnected" && wasConnected) {
             wasConnected = false
             // Grab the fix now, while the phone is still where the glasses were last in range.
@@ -214,9 +222,19 @@ class VisorMonitorService : Service() {
             scheduleLeftBehindCheck(scopesGranted, fix)
         }
 
+        // Folded or in the case, Visor retries every ~13 s (connecting → disconnected → …). Treat a
+        // "connecting" that never reaches "connected" as still disconnected, and only wake the watch
+        // when something it shows has changed.
+        val steadyLink = if (status.link.id == "connecting" && !wasConnected) "disconnected" else status.link.id
+        val key = listOf(
+            steadyLink, status.battery, status.caseBattery, status.charging, status.worn,
+            status.folded, status.recording, status.throttling, status.name,
+        ).joinToString("|")
+        if (key == lastPublishedKey) return
+        lastPublishedKey = key
         val batteryLabel = status.battery?.let { "$it%" } ?: "--"
-        PhoneNotifications.updateMonitor(this, "$lastGlassesName • ${status.link.id} • $batteryLabel")
-        publish("Synced (${status.link.id})")
+        PhoneNotifications.updateMonitor(this, "$lastGlassesName • $steadyLink • $batteryLabel")
+        publish("Synced ($steadyLink)")
     }
 
     private fun scheduleLeftBehindCheck(scopesGranted: Boolean, fix: Deferred<Location?>) {
@@ -234,19 +252,48 @@ class VisorMonitorService : Service() {
             LeftBehindPrefs.saveLastSeen(this@VisorMonitorService, loc?.latitude, loc?.longitude, now, capturedPosture)
             publish("Disconnected ($capturedPosture)")
 
-            val alertsOn = LeftBehindPrefs.isAlertsEnabled(this@VisorMonitorService)
-            val inSafeZone = loc != null && LeftBehindPrefs.isInSafeZone(this@VisorMonitorService, loc.latitude, loc.longitude)
-            if (alertsOn && !inSafeZone) {
-                val alert = LeftBehindAlert(
-                    glassesName = capturedName,
-                    posture = capturedPosture,
-                    disconnectedAtMs = now,
-                    lat = loc?.latitude,
-                    lon = loc?.longitude,
-                    battery = capturedBattery,
-                )
+            val alert = LeftBehindAlert(
+                glassesName = capturedName,
+                posture = capturedPosture,
+                disconnectedAtMs = now,
+                lat = loc?.latitude,
+                lon = loc?.longitude,
+                battery = capturedBattery,
+            )
+            if (!LeftBehindPrefs.isAlertsEnabled(this@VisorMonitorService)) return@launch
+            if (loc != null) {
+                // Alarm only when you actually walk away: no false alarms while they sit on your desk.
+                EventLog.add(this@VisorMonitorService, "Watching for walk-away (±${loc.accuracy.toInt()} m)")
+                watchWalkAway(loc, alert)
+            } else {
+                // No location: fall back to a plain heads-up so you still hear about it.
                 PhoneNotifications.showLeftBehind(this@VisorMonitorService, alert)
                 runCatching { VisorStatePublisher.sendLeftBehindAlert(this@VisorMonitorService, alert) }
+            }
+        }
+    }
+
+    private var walkAwayJob: Job? = null
+
+    private fun watchWalkAway(origin: Location, alert: LeftBehindAlert) {
+        walkAwayJob?.cancel()
+        walkAwayJob = serviceScope.launch {
+            val started = System.currentTimeMillis()
+            var strikes = 0
+            while (isActive && System.currentTimeMillis() - started < WALK_AWAY_WATCH_MS) {
+                // Every 30 s for the first half hour, then every 2 min (battery).
+                delay(if (System.currentTimeMillis() - started < 30 * 60_000L) 30_000L else 120_000L)
+                if (lastStatus?.link?.id == "connected") return@launch
+                val here = readLocationNow() ?: continue
+                val distance = origin.distanceTo(here)
+                val needed = (origin.accuracy + here.accuracy + 30f).coerceIn(WALK_AWAY_METERS, 250f)
+                strikes = if (distance > needed) strikes + 1 else 0
+                if (strikes >= 2) {
+                    EventLog.add(this@VisorMonitorService, "Walked ${distance.toInt()} m away — alarm")
+                    LeftBehindAlarm.start(this@VisorMonitorService, alert)
+                    runCatching { VisorStatePublisher.sendLeftBehindAlert(this@VisorMonitorService, alert) }
+                    return@launch
+                }
             }
         }
     }
@@ -316,7 +363,9 @@ class VisorMonitorService : Service() {
                     .onFailure { publish("Video failed: ${it.message ?: "glasses busy"}") }
             }
             WearPaths.CMD_RING_GLASSES ->
-                if (Scope.VOICE !in held) {
+                if (lastStatus?.link?.id != "connected") {
+                    publish("Glasses are closed or asleep — can't ring. Check Where I left them.")
+                } else if (Scope.VOICE !in held) {
                     publish("Ring needs Voice access — tap Set up on the phone")
                 } else {
                     runCatching { LoudRing.ring(this, v, held) }
@@ -488,6 +537,8 @@ class VisorMonitorService : Service() {
         private const val EXTRA_PAYLOAD = "payload"
         private const val EXTRA_FROM_BACKGROUND = "from_background"
         private const val VIEWFINDER_MAX_MS = 90_000L
+        private const val WALK_AWAY_METERS = 80f
+        private const val WALK_AWAY_WATCH_MS = 3 * 60 * 60_000L
         private const val VIEWFINDER_INTERVAL_MS = 400L
 
         private val _running = MutableStateFlow(false)

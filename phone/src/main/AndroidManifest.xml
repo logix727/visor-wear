@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <queries>
         <package android:name="com.macedonga.visor" />
@@ -53,6 +54,19 @@
             android:name=".VisorMonitorService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
+
+        <activity
+            android:name=".AlarmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.VisorWear" />
+
+        <receiver
+            android:name=".AlarmSilenceReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".BootReceiver"
