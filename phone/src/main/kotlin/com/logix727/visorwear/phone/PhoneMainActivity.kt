@@ -552,8 +552,9 @@ private fun PhoneScreen(activity: ComponentActivity) {
                                 message = "Glasses are closed or asleep — they can't ring until opened. Use Map."
                                 return@launch
                             }
+                            message = "Ringing glasses…"
                             runCatching { LoudRing.ring(activity, v, heldScopes) }
-                                .onSuccess { message = "Ringing glasses" }
+                                .onSuccess { if (!it) message = "Already ringing" }
                                 .onFailure { message = "Glasses not connected — try the map or radar" }
                         }
                     },
@@ -588,6 +589,13 @@ private fun PhoneScreen(activity: ComponentActivity) {
                     "Last disconnected ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at))} (${extras.lastPosture ?: "?"})",
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+            val torchOn by PhoneTorch.on.collectAsState()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Flashlight")
+                Switch(checked = torchOn, onCheckedChange = {
+                    if (PhoneTorch.set(activity, it) == null) message = "Flashlight unavailable (camera in use?)"
+                })
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Alert me if I leave them behind")

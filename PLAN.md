@@ -19,6 +19,7 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 | **v0.7.0** | Watch radar (no phone needed), "Live AI on / recording" chip on the watch face, Expressive connected buttons, phone title-bar and connect-error fixes | Built, on devices | Pending |
 | **v0.7.1** | Fixes from the hardware test: ring via one connection + max volume, live-stream viewfinder, auto LTE Ask, smarter radar, Find tile, activity log | Built | Pending |
 | **v0.7.2** | Glasses and case battery as the tile headline | Built | Pending |
+| **v0.8.3** | **Flashlight** (watch screen light, phone torch from app + watch), **new 2×2 tile** (Photo, Video, Ask, Light), Ask opens voice instantly, faster watch taps, Ring speaks immediately and ignores repeat taps, Live AI starts listening at once and stops waiting on a broken camera | Built, installed | Pending |
 | **v0.8.1** | Left-behind **alarm** (walk-away detection, finder chirp at full alarm volume, full-screen Silence on phone + watch, silencing syncs), Ring explains closed glasses, no more reconnect spam to the watch | Built, alarm untested | Pending |
 | **v0.8.0** | Watch talks to the glasses directly (Visor's AGPL core via submodule) + smart Auto / Phone only / Watch only switching; project relicensed AGPL-3.0 | Built, not yet tried on hardware | Pending |
 
@@ -152,30 +153,25 @@ What you reported, what was actually wrong, and what changed:
 - **Ring** now says "Glasses are closed or asleep — can't ring" instead of failing. Closed glasses go into deep sleep and stop broadcasting, so ring and radar can't reach them. That's the glasses' firmware; the alarm is what covers it.
 - Visor retries the connection every ~13 s while the glasses are folded. The phone no longer forwards each retry to the watch, which was waking the watch, tile and complications 5× a minute.
 
-## Next up — your feedback from v0.8 testing (to do)
-1. **Watch commands feel slow and laggy.** Measure tap → glasses latency. Then:
-   - cache the phone's node ID instead of looking it up on every tap
-   - send commands with high priority / `CapabilityClient`
-   - show the result on the watch right away (optimistic UI), then confirm
-   - skip the extra full-state publish after each command.
+## v0.8.3 — Your v0.8 feedback (built)
+- **Why it was slow:**
+  - **Ring** listed and set every volume setting before it spoke, and every extra tap queued three more phrases. It now speaks immediately and raises volume once per connection (left at max, as you asked). Repeat taps say "Already ringing".
+  - **Live AI on/off** waited for the glasses to finish saying "Live AI on" before it listened. Each answer also waited up to 8 s for a camera frame that always fails while Visor's Live won't start. Now it listens at once and skips the camera after the first failure.
+  - **Watch taps** looked up the phone on every tap. The phone's ID is now cached, and the tile says "Taking photo…" right away.
+- **Tile:** a 2 × 2 grid with Photo, Video/Stop, Ask and Light, and More (or End Live AI) on the edge button. "AI" was Live AI, a hands-free conversation; Ask now opens straight into voice for one question.
+- **Flashlight:**
+  - Watch: Light (white, tap for red), from the tile or the app.
+  - Phone: a switch in the app.
+  - The watch can switch the phone's torch on to find the phone.
+  - The glasses' LED is a privacy light that apps can't control.
 
-   Target: under 1 s for Photo.
-2. **Tile redesign** ("3 buttons is lame", "what does AI even do?"):
-   - glasses + case battery as a big ring/arc
-   - one large primary button that adapts: Photo, Stop recording, or Live AI when it's on
-   - a clearly labelled **Ask** (one question) instead of the vague "AI"
-   - **Find** and **Flashlight** as secondary chips
-   - an icon per action
-   - a second "Live AI" tile only if you want hands-free conversation.
-3. **What the AI button does:** it toggles *Live AI*, a hands-free conversation: you just talk and the glasses answer, using the camera. On hardware it's unreliable. Fix it or replace it with Ask, and add a short first-run explainer on the watch.
-4. **Flashlight everywhere:**
-   - **watch:** full-brightness white screen, from a tile chip and the app, held while the screen is on
-   - **phone:** the camera torch (`CameraManager.setTorchMode`) from the app, the alarm screen and the watch (remote "light up my phone" to find it in the dark)
-   - **glasses:** the capture LED isn't controllable through Visor's kit (privacy LED). Check the protocol, but don't fake it
-   - **left-behind alarm:** optional strobe on the phone torch while it rings.
-5. **Viewfinder:** still blocked on Visor's Live Wi-Fi Direct join; test Live inside Visor itself.
-6. **Direct link:** send the key (phone → More → Watch without phone) and run the v0.8 test checklist.
-7. **Release signing key** (needs your OK to create GitHub secrets).
+## Next up (to do)
+1. **Live AI reliability:** measure the glasses' TTS delay. Use the phone's own speech recogniser if Visor's transcripts lag, and add a first-run explainer on the watch.
+2. **Viewfinder / camera for AI:** blocked on Visor's Live Wi-Fi Direct join (`join_failed`). Test Live inside Visor itself.
+3. **Alarm:** test on hardware (Find my glasses → Test alarm), and add an optional torch strobe while it rings.
+4. **Direct link:** send the key (phone → More → Watch without phone) and run the v0.8 checklist.
+5. **Tile icons** and a battery arc.
+6. **Release signing key** (needs your OK to create GitHub secrets).
 
 ## v0.8 — Watch talks to the glasses itself + smart switching (built, needs hardware test)
 

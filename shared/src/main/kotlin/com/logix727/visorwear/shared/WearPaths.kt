@@ -37,6 +37,10 @@ object WearPaths {
     const val STANDALONE_PROFILE = "/visor/alert/standalone_profile"
 
     /** Commands whose work outlives a single message and are run inside the phone's monitor service. */
+    /** Phone flashlight, toggled from the watch; the phone answers with ALERT_PHONE_TORCH ("1"/"0"). */
+    const val CMD_PHONE_TORCH = "/visor/cmd/phone_torch"
+    const val ALERT_PHONE_TORCH = "/visor/alert/phone_torch"
+
     /** Left-behind alarm: either side silences both. Watch → phone command, phone → watch alert. */
     const val CMD_ALARM_SILENCE = "/visor/cmd/alarm_silence"
     const val ALERT_ALARM_SILENCED = "/visor/alert/alarm_silenced"

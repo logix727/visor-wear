@@ -7,10 +7,12 @@ Built on the [Visor Development Kit (VDK)](https://github.com/macedonga/visor-ki
 > **Status:** `v0.5.0` code is built and installs on Pixel 11 Pro XL + Pixel Watch 4 LTE. Every feature still needs a hands-on pass with the glasses before a release is tagged. See the gates in [PLAN.md](PLAN.md).
 
 ## Features
-- **Watch Tile:** connection state, glasses battery % and case battery %, plus **Photo**, **Video** and **Live AI** buttons and **Sync**.
+- **Main tile:** glasses + case battery as the headline, and a 2 × 2 grid: **Photo**, **Video/Stop**, **Ask** (opens straight into voice) and **Light**. The edge button is **More**, or **End Live AI** while it runs.
+- **Find tile:** glasses and case battery, **Ring**, **Radar**.
 - **Watch face complications:** glasses battery, case battery, and a one-word status (`AI` / `REC` / `ON` / `CASE` / `OFF`).
 - **Watch app:**
   - Photo / Video / Ring Glasses
+  - **Flashlight:** the watch screen goes full-brightness white (tap for red). **Phone 🔦** switches your phone's torch on or off from the wrist.
   - **Start/Stop Live AI**
   - **Ask (voice)**: questions you dictate on the watch are answered on the glasses.
   - **Ask About View**: same, but includes a frame from the glasses camera.
@@ -18,8 +20,10 @@ Built on the [Visor Development Kit (VDK)](https://github.com/macedonga/visor-ki
   - Switching between multiple pairs of glasses, last Gemini reply, Last Seen Map, Standalone (LTE).
 - **Live AI (hands-free, works on VDK 0.1.3):** each sentence the wearer finishes, plus a fresh camera frame, goes to your AI provider. The answer is spoken through the glasses. Say "stop" to end it, or let it time out after 10 minutes of silence.
 - **AI providers:** Gemini, OpenAI, Claude, Groq, OpenRouter, Grok, or any OpenAI-compatible endpoint. The key is stored with Android Keystore encryption, or imported from a Visor backup.
-- **Left-behind alerts:** an all-day background monitor on the phone (`connectedDevice` foreground service that restarts after a reboot). It captures a GPS fix the moment the glasses disconnect, honours a Home Safe Zone, and alerts both phone and watch.
-- **Finding the glasses:** Ring Glasses, Last Seen Map, and a hot/cold **Bluetooth radar** on the phone.
+- **Forgotten-glasses alarm:** an all-day background monitor on the phone (`connectedDevice` foreground service that restarts after a reboot) saves a GPS fix the moment the glasses disconnect. If you then walk about 80 m away, **phone and watch ring a full alarm** until you tap Silence on either one; silencing one silences both. The alarm is a 2–4.5 kHz "finder chirp" at full alarm volume, even on silent. Glasses folded on your desk never set it off. Test it from Find my glasses → **Test alarm**.
+- **Phone flashlight:** a switch in the phone app, also controllable from the watch.
+- **Finding the glasses:** Ring Glasses (sets the glasses' volume to max and leaves it there), Last Seen Map, and a hot/cold **Bluetooth radar** on phone and watch. Closed glasses go into deep sleep and stop broadcasting, so Ring and radar only reach them when they're open; the alarm covers the closed case.
+- **Watch without the phone (v0.8):** the watch can talk to the glasses itself, using Visor's AGPL core, and switches between phone and watch automatically (Auto / Phone only / Watch only).
 - **Standalone (LTE) groundwork:** import an encrypted Visor backup on the phone, then send the profile to the watch. With the phone at home, the watch asks your AI over its own cellular link and reads the answer aloud. The direct BLE link from watch to glasses is the remaining v0.4 milestone.
 
 ### Can it show up in Google Find Hub / Find My Device?

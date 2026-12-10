@@ -368,8 +368,9 @@ class VisorMonitorService : Service() {
                 } else if (Scope.VOICE !in held) {
                     publish("Ring needs Voice access — tap Set up on the phone")
                 } else {
+                    publish("Ringing glasses…")
                     runCatching { LoudRing.ring(this, v, held) }
-                        .onSuccess { publish("Ringing glasses") }
+                        .onSuccess { if (!it) publish("Already ringing") }
                         .onFailure { publish("Couldn't ring: glasses asleep or not connected — try Radar") }
                 }
             WearPaths.CMD_VIEWFINDER_START -> startViewfinder(v, held)

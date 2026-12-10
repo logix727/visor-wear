@@ -25,6 +25,20 @@ class VisorBridgeService : WearableListenerService() {
         val path = messageEvent.path
         LeftBehindPrefs.markWatchSeen(this)
         EventLog.add(this, "Watch sent ${path.substringAfterLast('/')}")
+        if (path == WearPaths.CMD_PHONE_TORCH) {
+            val state = PhoneTorch.toggle(this)
+            EventLog.add(this, "Phone torch: ${state ?: "unavailable"}")
+            scope.launch {
+                runCatching {
+                    VisorStatePublisher.sendToWatches(
+                        this@VisorBridgeService,
+                        WearPaths.ALERT_PHONE_TORCH,
+                        (if (state == true) "1" else if (state == false) "0" else "x").toByteArray(),
+                    )
+                }
+            }
+            return
+        }
         if (path == WearPaths.CMD_ALARM_SILENCE) {
             LeftBehindAlarm.silence(this, tellWatch = false, why = "watch")
             return

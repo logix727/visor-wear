@@ -46,6 +46,8 @@ data class GlassesSnapshot(
     val monitorOn: Boolean = false,
     /** How the watch reaches the glasses right now: "phone", "direct" (watch Bluetooth) or "lte" (AI only). */
     val route: String = "phone",
+    /** The phone's camera flashlight is on (toggled from the watch). */
+    val phoneTorchOn: Boolean = false,
     val updatedAtMs: Long = 0L,
     val lastStatusMessage: String = "Waiting for phone sync",
 ) {

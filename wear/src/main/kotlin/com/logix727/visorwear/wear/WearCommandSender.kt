@@ -7,6 +7,8 @@ import com.logix727.visorwear.wear.direct.DirectLink
 import kotlinx.coroutines.tasks.await
 
 internal object WearCommandSender {
+    @Volatile private var cachedPhone: String? = null
+
     suspend fun send(context: Context, path: String, payload: ByteArray = ByteArray(0)): Result<String> = runCatching {
         // Watch holds the glasses itself: do what we can locally.
         if (DirectLink.active.value) {
@@ -22,10 +24,18 @@ internal object WearCommandSender {
                 return@runCatching "watch"
             }
         }
+        val client = Wearable.getMessageClient(context)
+        // Fast path: reuse the phone we talked to last (skips a node lookup on every tap).
+        cachedPhone?.let { id ->
+            val sent = runCatching { client.sendMessage(id, path, payload).await() }
+            if (sent.isSuccess) return@runCatching "phone"
+            cachedPhone = null
+        }
         val nodes = Wearable.getNodeClient(context).connectedNodes.await()
         val target = nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull()
             ?: error("Phone not connected")
-        Wearable.getMessageClient(context).sendMessage(target.id, path, payload).await()
+        client.sendMessage(target.id, path, payload).await()
+        cachedPhone = target.id
         target.displayName
     }
 

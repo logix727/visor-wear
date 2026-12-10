@@ -38,13 +38,15 @@ internal class LiveAiSession(
     /** Ignore transcripts until this time so the glasses don't answer their own speech. */
     @Volatile private var mutedUntil = 0L
 
+    @Volatile private var cameraFailed = false
+
     @Volatile private var lastSpeechAt = System.currentTimeMillis()
 
     fun start() {
         job = scope.launch {
             val outcome = try {
-                speak("Live AI on.")
                 coroutineScope {
+                    launch { speak("Live AI on.") }
                     var result = "Live AI ended"
                     val listener = launch {
                         visor.voice.transcripts()
@@ -81,7 +83,12 @@ internal class LiveAiSession(
     }
 
     private suspend fun answer(question: String) {
-        val jpeg = if (useCamera) FrameGrabber.grab(context, visor, maxSide = 768) else null
+        // The camera grab needs Visor's Live; if it failed once, stop waiting up to 8 s on every answer.
+        val jpeg = if (useCamera && !cameraFailed) {
+            FrameGrabber.grab(context, visor, maxSide = 768).also { if (it == null) cameraFailed = true }
+        } else {
+            null
+        }
         val reply = runCatching {
             withContext(Dispatchers.IO) {
                 withTimeout(40_000L) { AiClient(config).ask(question, jpeg, history.toList()) }

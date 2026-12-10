@@ -61,12 +61,18 @@ class WearMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WearStateStore.load(this)
-        setContent { VisorWatchTheme { VisorWearScreen(this) } }
+        // The tile's Ask button opens straight into voice input.
+        val askNow = intent?.getBooleanExtra(EXTRA_ASK, false) == true && savedInstanceState == null
+        setContent { VisorWatchTheme { VisorWearScreen(this, askNow) } }
+    }
+
+    companion object {
+        const val EXTRA_ASK = "ask_now"
     }
 }
 
 @Composable
-private fun VisorWearScreen(activity: ComponentActivity) {
+private fun VisorWearScreen(activity: ComponentActivity, askNow: Boolean = false) {
     val snap by WearStateStore.state.collectAsState()
     val listState = rememberScalingLazyListState()
     val scope = rememberCoroutineScope()
@@ -161,6 +167,8 @@ private fun VisorWearScreen(activity: ComponentActivity) {
         }.onFailure { busyMessage = "No speech input on this watch" }
     }
 
+    LaunchedEffect(askNow) { if (askNow) dictate(vision = false) }
+
     val hint = SetupHint.of(snap)
 
     AppScaffold(timeText = { TimeText() }) {
@@ -237,6 +245,20 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                         secondaryLabel = { Text("Say one question", style = MaterialTheme.typography.labelSmall) },
                         label = { Text("Quick question") },
                     )
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = { activity.startActivity(Intent(activity, FlashlightActivity::class.java)) },
+                            modifier = Modifier.weight(1f),
+                        ) { CenteredLabel("Light") }
+                        FilledTonalButton(
+                            onClick = { trigger(WearPaths.CMD_PHONE_TORCH, if (snap.phoneTorchOn) "Phone light off…" else "Phone light on…") },
+                            colors = if (snap.phoneTorchOn) ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primary)
+                            else ButtonDefaults.filledTonalButtonColors(),
+                            modifier = Modifier.weight(1f),
+                        ) { CenteredLabel(if (snap.phoneTorchOn) "Phone ✓" else "Phone 🔦") }
+                    }
                 }
                 directAnswer?.let { answer ->
                     item {

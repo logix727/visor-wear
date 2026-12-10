@@ -55,6 +55,21 @@ class WearListenerService : WearableListenerService() {
                 val alert = LeftBehindAlert.fromJson(String(messageEvent.data, Charsets.UTF_8))
                 WatchAlarm.start(this, alert)
             }
+            WearPaths.ALERT_PHONE_TORCH -> {
+                val v = String(messageEvent.data, Charsets.UTF_8)
+                val snap = WearStateStore.state.value
+                WearStateStore.save(
+                    this,
+                    snap.copy(
+                        phoneTorchOn = v == "1",
+                        lastStatusMessage = when (v) {
+                            "1" -> "Phone light on"
+                            "0" -> "Phone light off"
+                            else -> "Phone has no light / camera busy"
+                        },
+                    ),
+                )
+            }
             WearPaths.ALERT_ALARM_SILENCED -> WatchAlarm.silence(this, tellPhone = false, why = "phone")
             WearPaths.VIEWFINDER_FRAME -> WearViewfinderStore.onFrame(messageEvent.data)
             WearPaths.VIEWFINDER_ENDED -> WearViewfinderStore.onEnded()

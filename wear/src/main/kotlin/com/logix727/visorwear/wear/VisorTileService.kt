@@ -1,6 +1,8 @@
 package com.logix727.visorwear.wear
 
 import androidx.wear.protolayout.ActionBuilders
+import androidx.wear.protolayout.DimensionBuilders
+import androidx.wear.protolayout.LayoutElementBuilders
 import androidx.wear.protolayout.ModifiersBuilders
 import androidx.wear.protolayout.material3.ButtonColors
 import androidx.wear.protolayout.material3.MaterialScope
@@ -45,7 +47,15 @@ class VisorTileService : Material3TileService() {
             else -> "Offline"
         }
         val hint = SetupHint.of(snap)
+        // Instant feedback: say what the tap is doing without waiting for the phone's round trip.
+        val pending = when (requestParams.currentState.lastClickableId) {
+            ACTION_PHOTO -> "Taking photo…"
+            ACTION_VIDEO -> if (before.recording) "Stopping video…" else "Starting video…"
+            ACTION_LIVE_AI -> "Ending Live AI…"
+            else -> null
+        }
         val headerText = when {
+            pending != null -> pending
             hint != null -> hint
             snap.liveAiActive -> "Live AI • listening"
             snap.recording -> "${snap.name ?: "Visor"} • REC"
@@ -62,6 +72,21 @@ class VisorTileService : Material3TileService() {
         fun click(id: String) = ModifiersBuilders.Clickable.Builder()
             .setId(id)
             .setOnClick(ActionBuilders.LoadAction.Builder().build())
+            .build()
+
+        fun launch(id: String, cls: Class<*>, boolExtra: String?) = ModifiersBuilders.Clickable.Builder()
+            .setId(id)
+            .setOnClick(
+                ActionBuilders.LaunchAction.Builder()
+                    .setAndroidActivity(
+                        ActionBuilders.AndroidActivity.Builder()
+                            .setPackageName(packageName)
+                            .setClassName(cls.name)
+                            .apply { if (boolExtra != null) addKeyToExtraMapping(boolExtra, ActionBuilders.booleanExtra(true)) }
+                            .build(),
+                    )
+                    .build(),
+            )
             .build()
 
         val openApp = ModifiersBuilders.Clickable.Builder()
@@ -91,45 +116,52 @@ class VisorTileService : Material3TileService() {
                         titleSlot = { text(text = LayoutString(batteryText)) },
                         labelForBottomSlot = { text(text = LayoutString(metricsText)) },
                         mainSlot = {
-                            buttonGroup {
-                                buttonGroupItem {
-                                    textButton(
-                                        onClick = click(ACTION_PHOTO),
-                                        labelContent = { text(text = LayoutString("Photo")) },
-                                    )
-                                }
-                                buttonGroupItem {
-                                    textButton(
-                                        onClick = click(ACTION_VIDEO),
-                                        labelContent = {
-                                            text(text = LayoutString(if (snap.recording) "Stop" else "Video"))
-                                        },
-                                        colors = if (snap.recording) {
-                                            ButtonColors(containerColor = colorScheme.error, labelColor = colorScheme.onError)
-                                        } else {
-                                            idle
-                                        },
-                                    )
-                                }
-                                buttonGroupItem {
-                                    textButton(
-                                        onClick = click(ACTION_LIVE_AI),
-                                        labelContent = {
-                                            text(text = LayoutString(if (snap.liveAiActive) "End AI" else "AI"))
-                                        },
-                                        colors = if (snap.liveAiActive) {
-                                            ButtonColors(containerColor = colorScheme.tertiary, labelColor = colorScheme.onTertiary)
-                                        } else {
-                                            idle
-                                        },
-                                    )
-                                }
-                            }
+                            // 2 x 2: capture on top, Ask + Light below.
+                            fun row(vararg items: LayoutElementBuilders.LayoutElement) =
+                                buttonGroup(height = DimensionBuilders.weight(1f)) { items.forEach { buttonGroupItem { it } } }
+                            LayoutElementBuilders.Column.Builder()
+                                .setWidth(DimensionBuilders.expand())
+                                .setHeight(DimensionBuilders.expand())
+                                .addContent(
+                                    row(
+                                        textButton(
+                                            onClick = click(ACTION_PHOTO),
+                                            labelContent = { text(text = LayoutString("Photo")) },
+                                        ),
+                                        textButton(
+                                            onClick = click(ACTION_VIDEO),
+                                            labelContent = { text(text = LayoutString(if (snap.recording) "Stop" else "Video")) },
+                                            colors = if (snap.recording) {
+                                                ButtonColors(containerColor = colorScheme.error, labelColor = colorScheme.onError)
+                                            } else {
+                                                idle
+                                            },
+                                        ),
+                                    ),
+                                )
+                                .addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(4f)).build())
+                                .addContent(
+                                    row(
+                                        textButton(
+                                            onClick = launch("tile_ask", WearMainActivity::class.java, WearMainActivity.EXTRA_ASK),
+                                            labelContent = { text(text = LayoutString("Ask")) },
+                                            colors = idle,
+                                        ),
+                                        textButton(
+                                            onClick = launch("tile_light", FlashlightActivity::class.java, null),
+                                            labelContent = { text(text = LayoutString("Light")) },
+                                            colors = idle,
+                                        ),
+                                    ),
+                                )
+                                .build()
                         },
                         bottomSlot = {
                             textEdgeButton(
-                                onClick = if (hint != null || aiBlocked) openApp else click(ACTION_SYNC),
-                                labelContent = { text(text = LayoutString(if (hint != null || aiBlocked) "Fix" else "Sync")) },
+                                onClick = if (hint != null) openApp else if (snap.liveAiActive) click(ACTION_LIVE_AI) else openApp,
+                                labelContent = {
+                                    text(text = LayoutString(if (hint != null) "Fix" else if (snap.liveAiActive) "End Live AI" else "More"))
+                                },
                             )
                         },
                     ),
