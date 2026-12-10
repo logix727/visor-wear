@@ -4,16 +4,22 @@
 
 Built on the [Visor Development Kit (VDK)](https://github.com/macedonga/visor-kit) (`com.macedonga.visor:kit:0.1.3`) and the Wear OS Data Layer.
 
-## Features (Phase 1)
+## Features (Phase 1 — Built)
 - **Watch App (Material 3 Wear Compose):**
-  - Live glasses & charging-case battery levels, link status (`connected` / `connecting` / `disconnected`), worn/recording badges.
+  - Live glasses & charging-case battery levels, link status (`connected` / `connecting` / `disconnected`), worn/folded/charging/recording badges.
   - One-tap **Snap Photo**, **Record / Stop Video**, and **Sync** controls with haptic feedback.
 - **Wear OS Tile:**
-  - Swipe once from your watch face for quick glasses status, **Photo**, **Video**, and **Refresh** buttons.
+  - Swipe once from your watch face for quick glasses & case battery status, **Photo**, **Video**, and **Refresh** buttons.
 - **Watch Face Complication:**
   - Displays live glasses battery percentage (`SHORT_TEXT` & `RANGED_VALUE` 0–100) directly on any Wear OS watch face.
 - **Phone Bridge (`:phone`):**
   - Lightweight companion running on your Android phone that connects to Visor (`Scope.STATE`, `Scope.CAMERA`) and syncs status/commands with your watch.
+
+## Planned Capabilities
+- **Complete Glanceable Tile (`v0.2.0`):** Add glasses **free storage** alongside glasses & case battery % and connection status on the watch Tile.
+- **Quick Wrist Triggers (`v0.2.0`):** Add one-tap **Start / Stop Live AI** alongside **Photo** and **Start / Stop Video** without touching the glasses or speaking a wake word.
+- **Enhanced Companion (`v0.3.0`):** Live wrist camera viewfinder, recent Gemini Q&A card, wrist voice prompts, and multi-pair switching.
+- **Optional Standalone Watch Mode (`v0.4.0`):** A lightweight LTE watch mode that imports an exported Visor encrypted backup (sharing existing glasses owner keys without re-pairing) and connects manually over BLE to route voice + vision to your AI provider over watch LTE when leaving the phone behind.
 
 ## Architecture
 - `:shared` — Shared Data Layer paths (`WearPaths`) and JSON-serialized `GlassesSnapshot`.
@@ -48,7 +54,7 @@ Outputs:
 4. Add the **Visor** Tile or **Glasses Battery** complication on your watch.
 
 ## Roadmap
-See [PLAN.md](PLAN.md) for Phase 1.5 (live wrist viewfinder) and Phase 2 (experimental standalone LTE watch mode).
+See [PLAN.md](PLAN.md) for the full milestone-by-milestone engineering roadmap covering Phase 1.1 (free storage readout + Start/Stop Live AI wrist trigger), Phase 1.5 (live wrist viewfinder + assistant feed), and Phase 2 (optional standalone LTE watch mode with encrypted backup import).
 
 ## License
 Apache License 2.0 — see [LICENSE](LICENSE).
