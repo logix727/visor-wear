@@ -18,6 +18,7 @@ Built on the [Visor Development Kit (VDK)](https://github.com/macedonga/visor-ki
 ## Planned Capabilities
 - **Complete Glanceable Tile (`v0.2.0`):** Add glasses **free storage** alongside glasses & case battery % and connection status on the watch Tile.
 - **Quick Wrist Triggers (`v0.2.0`):** Add one-tap **Start / Stop Live AI** alongside **Photo** and **Start / Stop Video** without touching the glasses or speaking a wake word.
+- **Left-Behind Alerts & Find My Glasses (`v0.2.0`):** Debounced disconnect alerts on both phone and watch (with Safe Zones), last-seen GPS map pin, and one-tap **Ring Glasses** chime.
 - **Enhanced Companion (`v0.3.0`):** Live wrist camera viewfinder, recent Gemini Q&A card, wrist voice prompts, and multi-pair switching.
 - **Optional Standalone Watch Mode (`v0.4.0`):** A lightweight LTE watch mode that imports an exported Visor encrypted backup (sharing existing glasses owner keys without re-pairing) and connects manually over BLE to route voice + vision to your AI provider over watch LTE when leaving the phone behind.
 
