@@ -69,6 +69,19 @@ internal object WearNotifications {
         context.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
     }
 
+    /** Short confirmation buzz (Live AI toggled, profile received). */
+    fun tick(context: Context) {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Vibrator::class.java)
+            }
+            vibrator?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK))
+        }
+    }
+
     private fun vibrate(context: Context) {
         runCatching {
             val effect = VibrationEffect.createWaveform(longArrayOf(0, 350, 150, 350, 150, 500), -1)

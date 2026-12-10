@@ -3,4 +3,6 @@
     <string name="tile_label">Visor Glasses</string>
     <string name="tile_description">Glasses battery and quick camera controls</string>
     <string name="complication_label">Glasses Battery</string>
+    <string name="complication_case_label">Glasses Case Battery</string>
+    <string name="complication_status_label">Glasses Status</string>
 </resources>

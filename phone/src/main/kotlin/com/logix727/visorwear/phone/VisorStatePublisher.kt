@@ -32,6 +32,12 @@ internal object VisorStatePublisher {
             worn = status?.worn == true,
             folded = status?.folded == true,
             recording = status?.recording == true,
+            serial = status?.serial,
+            firmware = status?.firmware,
+            throttling = status?.throttling == true,
+            liveAiActive = PhoneRuntimeState.liveAiActive.value,
+            viewfinderActive = PhoneRuntimeState.viewfinderActive.value,
+            pairs = PhoneRuntimeState.pairs.value,
             lastSeenLat = extras.lastSeenLat,
             lastSeenLon = extras.lastSeenLon,
             lastSeenAtMs = extras.lastSeenAtMs,
@@ -49,6 +55,17 @@ internal object VisorStatePublisher {
             dataMap.putLong("ts", System.currentTimeMillis())
         }.asPutDataRequest().setUrgent()
         Wearable.getDataClient(context).putDataItem(request).await()
+    }
+
+    /** Sends a message to every connected watch node; failures per node are ignored. */
+    suspend fun sendToWatches(context: Context, path: String, payload: ByteArray): Int {
+        val nodes = Wearable.getNodeClient(context).connectedNodes.await()
+        val messageClient = Wearable.getMessageClient(context)
+        var sent = 0
+        for (node in nodes) {
+            runCatching { messageClient.sendMessage(node.id, path, payload).await() }.onSuccess { sent++ }
+        }
+        return sent
     }
 
     suspend fun sendLeftBehindAlert(context: Context, alert: LeftBehindAlert) {

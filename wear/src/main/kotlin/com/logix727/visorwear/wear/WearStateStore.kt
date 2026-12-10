@@ -36,11 +36,14 @@ internal object WearStateStore {
         runCatching {
             TileService.getUpdater(context).requestUpdate(VisorTileService::class.java)
         }
-        runCatching {
-            ComplicationDataSourceUpdateRequester.create(
-                context,
-                ComponentName(context, GlassesBatteryComplicationService::class.java),
-            ).requestUpdateAll()
+        listOf(
+            GlassesBatteryComplicationService::class.java,
+            CaseBatteryComplicationService::class.java,
+            GlassesStatusComplicationService::class.java,
+        ).forEach { cls ->
+            runCatching {
+                ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, cls)).requestUpdateAll()
+            }
         }
     }
 }

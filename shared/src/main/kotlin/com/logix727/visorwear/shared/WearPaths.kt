@@ -7,6 +7,7 @@ object WearPaths {
     const val STATE_DATA_ITEM = "/visor/state"
     const val STATE_JSON_KEY = "snapshot_json"
 
+    const val CMD_PREFIX = "/visor/cmd"
     const val CMD_PHOTO = "/visor/cmd/photo"
     const val CMD_VIDEO_TOGGLE = "/visor/cmd/video_toggle"
     const val CMD_VIDEO_START = "/visor/cmd/video_start"
@@ -14,5 +15,30 @@ object WearPaths {
     const val CMD_SYNC = "/visor/cmd/sync"
     const val CMD_RING_GLASSES = "/visor/cmd/ring_glasses"
 
+    /** v0.2.0 — hands-free Live AI session (camera frame + wearer speech -> AI -> glasses speaker). */
+    const val CMD_LIVE_AI_TOGGLE = "/visor/cmd/live_ai_toggle"
+    const val CMD_LIVE_AI_START = "/visor/cmd/live_ai_start"
+    const val CMD_LIVE_AI_STOP = "/visor/cmd/live_ai_stop"
+
+    /** v0.3.0 — wrist prompt (UTF-8 question payload), viewfinder, multi-pair switcher (UTF-8 serial payload). */
+    const val CMD_ASK = "/visor/cmd/ask"
+    const val CMD_ASK_VISION = "/visor/cmd/ask_vision"
+    const val CMD_VIEWFINDER_START = "/visor/cmd/viewfinder_start"
+    const val CMD_VIEWFINDER_STOP = "/visor/cmd/viewfinder_stop"
+    const val CMD_SELECT_PAIR = "/visor/cmd/select_pair"
+
+    /** Phone -> watch messages. */
+    const val ALERT_PREFIX = "/visor/alert"
     const val ALERT_LEFT_BEHIND = "/visor/alert/left_behind"
+    const val VIEWFINDER_FRAME = "/visor/alert/viewfinder_frame"
+    const val VIEWFINDER_ENDED = "/visor/alert/viewfinder_ended"
+
+    /** v0.4.0 — phone -> watch standalone profile (JSON [StandaloneProfile]). */
+    const val STANDALONE_PROFILE = "/visor/alert/standalone_profile"
+
+    /** Commands whose work outlives a single message and are run inside the phone's monitor service. */
+    val SESSION_COMMANDS = setOf(
+        CMD_LIVE_AI_TOGGLE, CMD_LIVE_AI_START, CMD_LIVE_AI_STOP,
+        CMD_ASK, CMD_ASK_VISION, CMD_VIEWFINDER_START, CMD_VIEWFINDER_STOP, CMD_SELECT_PAIR,
+    )
 }

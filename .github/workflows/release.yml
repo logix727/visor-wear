@@ -1,0 +1,52 @@
+name: Release APKs
+
+# Push a tag like v0.5.0 to publish signed phone + watch APKs as a GitHub Release.
+# Optional secrets for a stable release key (otherwise the debug key is used):
+#   VISOR_WEAR_KEYSTORE_B64, VISOR_WEAR_KEYSTORE_PASSWORD, VISOR_WEAR_KEY_ALIAS, VISOR_WEAR_KEY_PASSWORD
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.VISOR_WEAR_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "VISOR_WEAR_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Test and build release APKs
+        env:
+          VISOR_WEAR_KEYSTORE_PASSWORD: ${{ secrets.VISOR_WEAR_KEYSTORE_PASSWORD }}
+          VISOR_WEAR_KEY_ALIAS: ${{ secrets.VISOR_WEAR_KEY_ALIAS }}
+          VISOR_WEAR_KEY_PASSWORD: ${{ secrets.VISOR_WEAR_KEY_PASSWORD }}
+        run: ./gradlew :shared:test :phone:assembleRelease :wear:assembleRelease --stacktrace
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          cp phone/build/outputs/apk/release/phone-release.apk "dist/visor-wear-phone-${GITHUB_REF_NAME}.apk"
+          cp wear/build/outputs/apk/release/wear-release.apk "dist/visor-wear-watch-${GITHUB_REF_NAME}.apk"
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --title "visor-wear $GITHUB_REF_NAME" --generate-notes

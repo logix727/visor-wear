@@ -26,6 +26,12 @@ data class GlassesSnapshot(
     val worn: Boolean = false,
     val folded: Boolean = false,
     val recording: Boolean = false,
+    val serial: String? = null,
+    val firmware: String? = null,
+    val throttling: Boolean = false,
+    val liveAiActive: Boolean = false,
+    val viewfinderActive: Boolean = false,
+    val pairs: List<PairInfo> = emptyList(),
     val storageFreeMb: Long? = null,
     val storageTotalMb: Long? = null,
     val lastSeenLat: Double? = null,
@@ -70,3 +76,14 @@ data class LeftBehindAlert(
             )
     }
 }
+
+/** One paired pair of glasses as listed by Visor (`Scope.PAIRS`). */
+@Serializable
+data class PairInfo(
+    val serial: String,
+    val name: String? = null,
+    val active: Boolean = false,
+    val battery: Int? = null,
+    val caseBattery: Int? = null,
+    val lastSeenMs: Long? = null,
+)

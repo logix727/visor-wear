@@ -11,8 +11,29 @@ android {
         applicationId = "com.logix727.visorwear"
         minSdk = libs.versions.wearMinSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 5
+        versionName = "0.5.0"
+    }
+
+    // Phone and watch APKs must share applicationId AND signing key for the Wear Data Layer to connect.
+    // CI signs releases with the VISOR_WEAR_KEYSTORE* secrets; without them releases use the debug key.
+    val releaseKeystore = System.getenv("VISOR_WEAR_KEYSTORE")?.takeIf { file(it).exists() }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("VISOR_WEAR_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("VISOR_WEAR_KEY_ALIAS")
+                keyPassword = System.getenv("VISOR_WEAR_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
     }
 
     buildFeatures {

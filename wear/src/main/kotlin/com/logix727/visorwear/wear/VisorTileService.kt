@@ -20,14 +20,17 @@ import com.logix727.visorwear.shared.WearPaths
 
 private const val ACTION_PHOTO = "cmd_photo"
 private const val ACTION_VIDEO = "cmd_video"
+private const val ACTION_LIVE_AI = "cmd_live_ai"
 private const val ACTION_SYNC = "cmd_sync"
 
+/** Glanceable glasses status + Photo / Video / Live AI wrist triggers. */
 class VisorTileService : Material3TileService() {
 
     override suspend fun MaterialScope.tileResponse(requestParams: RequestBuilders.TileRequest): Tile {
         when (requestParams.currentState.lastClickableId) {
             ACTION_PHOTO -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_PHOTO)
             ACTION_VIDEO -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_VIDEO_TOGGLE)
+            ACTION_LIVE_AI -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_LIVE_AI_TOGGLE)
             ACTION_SYNC -> WearCommandSender.send(this@VisorTileService, WearPaths.CMD_SYNC)
         }
 
@@ -37,61 +40,63 @@ class VisorTileService : Material3TileService() {
             "connecting" -> "Connecting"
             else -> "Offline"
         }
-        val headerText = "${snap.name ?: "Visor"} • $linkBadge"
+        val headerText = when {
+            snap.liveAiActive -> "Live AI • listening"
+            snap.recording -> "${snap.name ?: "Visor"} • REC"
+            else -> "${snap.name ?: "Visor"} • $linkBadge"
+        }
         val storageSuffix = snap.storageFreeMb?.let { mb ->
             if (mb >= 1024L) " • ${"%.1f".format(mb / 1024.0)}G" else " • ${mb}M"
         }.orEmpty()
         val metricsText = "G ${snap.battery?.let { "$it%" } ?: "--"} • C ${snap.caseBattery?.let { "$it%" } ?: "--"}$storageSuffix"
 
-        val photoClick = ModifiersBuilders.Clickable.Builder()
-            .setId(ACTION_PHOTO)
+        fun click(id: String) = ModifiersBuilders.Clickable.Builder()
+            .setId(id)
             .setOnClick(ActionBuilders.LoadAction.Builder().build())
             .build()
 
-        val videoClick = ModifiersBuilders.Clickable.Builder()
-            .setId(ACTION_VIDEO)
-            .setOnClick(ActionBuilders.LoadAction.Builder().build())
-            .build()
-
-        val syncClick = ModifiersBuilders.Clickable.Builder()
-            .setId(ACTION_SYNC)
-            .setOnClick(ActionBuilders.LoadAction.Builder().build())
-            .build()
+        val idle = ButtonColors(
+            containerColor = colorScheme.secondaryContainer,
+            labelColor = colorScheme.onSecondaryContainer,
+        )
 
         return tile(
             timeline = timeline(
                 timelineEntry(
                     primaryLayout(
-                        titleSlot = {
-                            text(text = LayoutString(headerText))
-                        },
-                        labelForBottomSlot = {
-                            text(text = LayoutString(metricsText))
-                        },
+                        titleSlot = { text(text = LayoutString(headerText)) },
+                        labelForBottomSlot = { text(text = LayoutString(metricsText)) },
                         mainSlot = {
                             buttonGroup {
                                 buttonGroupItem {
                                     textButton(
-                                        onClick = photoClick,
+                                        onClick = click(ACTION_PHOTO),
                                         labelContent = { text(text = LayoutString("Photo")) },
                                     )
                                 }
                                 buttonGroupItem {
                                     textButton(
-                                        onClick = videoClick,
+                                        onClick = click(ACTION_VIDEO),
                                         labelContent = {
                                             text(text = LayoutString(if (snap.recording) "Stop" else "Video"))
                                         },
                                         colors = if (snap.recording) {
-                                            ButtonColors(
-                                                containerColor = colorScheme.error,
-                                                labelColor = colorScheme.onError,
-                                            )
+                                            ButtonColors(containerColor = colorScheme.error, labelColor = colorScheme.onError)
                                         } else {
-                                            ButtonColors(
-                                                containerColor = colorScheme.secondaryContainer,
-                                                labelColor = colorScheme.onSecondaryContainer,
-                                            )
+                                            idle
+                                        },
+                                    )
+                                }
+                                buttonGroupItem {
+                                    textButton(
+                                        onClick = click(ACTION_LIVE_AI),
+                                        labelContent = {
+                                            text(text = LayoutString(if (snap.liveAiActive) "End AI" else "AI"))
+                                        },
+                                        colors = if (snap.liveAiActive) {
+                                            ButtonColors(containerColor = colorScheme.tertiary, labelColor = colorScheme.onTertiary)
+                                        } else {
+                                            idle
                                         },
                                     )
                                 }
@@ -99,7 +104,7 @@ class VisorTileService : Material3TileService() {
                         },
                         bottomSlot = {
                             textEdgeButton(
-                                onClick = syncClick,
+                                onClick = click(ACTION_SYNC),
                                 labelContent = { text(text = LayoutString("Sync")) },
                             )
                         },

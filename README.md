@@ -1,58 +1,79 @@
 # visor-wear
 
-**Wear OS companion app, Tile, and watch face complication for [Visor](https://github.com/macedonga/visor) (Ray-Ban Meta smart glasses).**
+**Wear OS companion app, Tile, and watch face complications for [Visor](https://github.com/macedonga/visor) (Ray-Ban Meta smart glasses).**
 
 Built on the [Visor Development Kit (VDK)](https://github.com/macedonga/visor-kit) (`com.macedonga.visor:kit:0.1.3`) and the Wear OS Data Layer.
 
-## Features (Built — Pending Device Validation)
-- **Watch App (Material 3 Wear Compose):**
-  - Live glasses & charging-case battery levels, link status (`connected` / `connecting` / `disconnected`), worn/folded/charging/recording badges.
-  - One-tap **Snap Photo**, **Record / Stop Video**, **Ring Glasses** (via `Scope.VOICE`), **Last Seen Map**, and **Refresh Status** controls with haptic feedback.
-  - Displays the latest Gemini assistant Q&A card synced via `Scope.CONVERSATIONS`.
-- **Wear OS Tile & Complication:**
-  - Swipe once from your watch face for connection status, glasses & case battery %, **Photo**, **Video**, and **Sync** buttons, plus a watch-face battery complication.
-- **Phone Monitor & Left-Behind Alerts (`:phone`):**
-  - Foreground monitor service (`VisorMonitorService`) that syncs status to Wear OS, records last-seen GPS (`FusedLocationProviderClient`) + posture on disconnect, supports a Home Safe Zone, and alerts both your **phone and watch** (high-priority notification + distinct watch vibration) if left behind.
+> **Status:** `v0.5.0` code is built and installs on Pixel 11 Pro XL + Pixel Watch 4 LTE. Every feature still needs a hands-on pass with the glasses before a release is tagged. See the gates in [PLAN.md](PLAN.md).
 
-## Planned Capabilities
-- **Free Storage Readout & Live AI Trigger (`v0.2.0`):** Add free storage readout (awaiting upstream `GlassesStatus` support in `visor-kit`) and one-tap **Start / Stop Live AI** wrist trigger without touching the glasses or speaking a wake word.
-- **Enhanced Companion (`v0.3.0`):** Live wrist camera viewfinder, wrist voice prompts, BLE hot/cold radar, and multi-pair switching.
-- **Optional Standalone Watch Mode (`v0.4.0`):** A lightweight LTE watch mode that imports an exported Visor encrypted backup (sharing existing glasses owner keys without re-pairing) and connects manually over BLE to route voice + vision to your AI provider over watch LTE when leaving the phone behind.
+## Features
+- **Watch Tile:** connection state, glasses battery % and case battery %, plus **Photo**, **Video** and **Live AI** buttons and **Sync**.
+- **Watch face complications:** glasses battery, case battery, and a one-word status (`AI` / `REC` / `ON` / `CASE` / `OFF`).
+- **Watch app:**
+  - Photo / Video / Ring Glasses
+  - **Start/Stop Live AI**
+  - **Ask (voice)**: questions you dictate on the watch are answered on the glasses.
+  - **Ask About View**: same, but includes a frame from the glasses camera.
+  - **Viewfinder**: about 1 fps preview from the glasses camera; tap it to take a photo.
+  - Switching between multiple pairs of glasses, last Gemini reply, Last Seen Map, Standalone (LTE).
+- **Live AI (hands-free, works on VDK 0.1.3):** each sentence the wearer finishes, plus a fresh camera frame, goes to your AI provider. The answer is spoken through the glasses. Say "stop" to end it, or let it time out after 10 minutes of silence.
+- **AI providers:** Gemini, OpenAI, Claude, Groq, OpenRouter, Grok, or any OpenAI-compatible endpoint. The key is stored with Android Keystore encryption, or imported from a Visor backup.
+- **Left-behind alerts:** an all-day background monitor on the phone (`connectedDevice` foreground service that restarts after a reboot). It captures a GPS fix the moment the glasses disconnect, honours a Home Safe Zone, and alerts both phone and watch.
+- **Finding the glasses:** Ring Glasses, Last Seen Map, and a hot/cold **Bluetooth radar** on the phone.
+- **Standalone (LTE) groundwork:** import an encrypted Visor backup on the phone, then send the profile to the watch. With the phone at home, the watch asks your AI over its own cellular link and reads the answer aloud. The direct BLE link from watch to glasses is the remaining v0.4 milestone.
+
+### Can it show up in Google Find Hub / Find My Device?
+No. Find Hub only enrols accessories whose firmware implements Google Fast Pair with the Find Hub Network (FMDN) extension. Google certifies these devices and offers no SDK or API for adding other devices ([partner guide](https://developers.google.com/nearby/fast-pair/landing-page-find-hub), [accessory spec](https://developers.google.com/nearby/fast-pair/specifications/extensions/fmdn)). Ray-Ban Meta firmware has neither, so no app can add the glasses. visor-wear provides last-seen GPS, left-behind alerts, Ring, and the BLE radar instead. For offline crowd-sourced tracking, keep a Find Hub tag (Pebblebee/Chipolo card, Moto Tag) in the charging case.
 
 ## Architecture
-- `:shared` — Shared Data Layer paths (`WearPaths`) and JSON-serialized `GlassesSnapshot`.
-- `:phone` — Android VDK bridge & monitor (`VisorBridgeService`, `VisorMonitorService`, `PhoneMainActivity`).
-- `:wear` — Wear OS app (`WearMainActivity`), `VisorTileService`, `GlassesBatteryComplicationService`, `WearListenerService`.
+- `:shared` contains the pure JVM code, with unit tests:
+  - `WearPaths`, `GlassesSnapshot`: the Data Layer contract
+  - `AiClient` / `AiConfig`: OpenAI-compatible and Anthropic chat, with optional image input
+  - `VisorBackup`: Visor backup envelope v1 (PBKDF2-SHA256 + AES-256-GCM), producing a `StandaloneProfile`
+- `:phone` contains:
+  - `VisorMonitorService`: holds the one Visor connection; runs Live AI, viewfinder, wrist questions, pair switching and alerts
+  - `VisorBridgeService`: one-shot commands from the watch
+  - `LiveAiSession`, `FrameGrabber`, `BleRadar`, `KeystoreBox`
+- `:wear` contains:
+  - `WearMainActivity`, `ViewfinderActivity`, `StandaloneActivity`
+  - `VisorTileService`, plus three complication services
+  - `WearListenerService`
 
-> **Important:** Both `:phone` and `:wear` use the exact same `applicationId` (`com.logix727.visorwear`) and must be signed with the same key so Wear OS Data Layer pairs them automatically.
+> **Important:** `:phone` and `:wear` use the same `applicationId` (`com.logix727.visorwear`) and must be signed with the same key, or the Wear OS Data Layer will not connect them.
 
 ## Prerequisites
 - **Phone:** Android 12+ with [Visor](https://github.com/macedonga/visor/releases/latest) installed and paired to your Meta glasses.
-- **Watch:** Wear OS 3.0+ (tested target: Pixel Watch 4).
+- **Watch:** Wear OS 3.0+ (tested target: Pixel Watch 4 / 4 LTE).
 - **Build:** JDK 21 and Android SDK (platform 37).
 
-## Build
+## Build & test
 ```powershell
-.\gradlew.bat :phone:assembleDebug :wear:assembleDebug
+.\gradlew.bat :shared:test :phone:assembleDebug :wear:assembleDebug
 ```
-Outputs:
-- `phone/build/outputs/apk/debug/phone-debug.apk`
-- `wear/build/outputs/apk/debug/wear-debug.apk`
 
 ## Sideload via ADB
-1. Install the phone bridge on your Pixel:
+1. Install the phone app:
    ```powershell
    adb install -r phone\build\outputs\apk\debug\phone-debug.apk
    ```
-2. Open **Visor Wear** on your phone, tap **Grant Visor Access** (`State`, `Camera`, `Voice`, `Conversations`), and tap **Start Monitor** for background sync & left-behind alerts.
-3. Enable Wireless Debugging on your watch, connect via `adb connect <watch-ip>:<port>`, and install the watch APK:
+2. Open **Visor Wear** on the phone and tap **Grant Visor Access** (State, Camera, Voice, Conversations, Microphone, Pairs). Then tap **Start Monitor**. Enter an AI key, or import a Visor backup exported with keys.
+3. On the watch, turn on **Wireless debugging** (Settings → Developer options). Then pair and install:
+   ```powershell
+   adb pair <watch-ip>:<pair-port>
+   ```
+   ```powershell
+   adb connect <watch-ip>:<port>
+   ```
    ```powershell
    adb -s <watch-ip>:<port> install -r wear\build\outputs\apk\debug\wear-debug.apk
    ```
-4. Add the **Visor** Tile or **Glasses Battery** complication on your watch.
+4. Add the **Visor Glasses** Tile and any of the three complications.
+
+## Releases
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which tests, builds signed release APKs for phone and watch, and publishes them as a GitHub Release. To use a stable release key, set these repository secrets: `VISOR_WEAR_KEYSTORE_B64`, `VISOR_WEAR_KEYSTORE_PASSWORD`, `VISOR_WEAR_KEY_ALIAS`, `VISOR_WEAR_KEY_PASSWORD`. Without them, the debug key is used.
 
 ## Roadmap
-See [PLAN.md](PLAN.md) for the full milestone-by-milestone engineering roadmap covering Phase 1.1 (free storage readout + Start/Stop Live AI wrist trigger), Phase 1.5 (live wrist viewfinder + assistant feed), and Phase 2 (optional standalone LTE watch mode with encrypted backup import).
+See [PLAN.md](PLAN.md).
 
 ## License
 Apache License 2.0 — see [LICENSE](LICENSE).

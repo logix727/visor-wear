@@ -8,16 +8,23 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
-import android.os.Build
 import android.os.IBinder
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import com.logix727.visorwear.shared.AiClient
+import com.logix727.visorwear.shared.LeftBehindAlert
+import com.logix727.visorwear.shared.PairInfo
+import com.logix727.visorwear.shared.WearPaths
 import com.macedonga.visor.kit.Visor
 import com.macedonga.visor.kit.protocol.GlassesStatus
 import com.macedonga.visor.kit.protocol.Scope
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -27,59 +34,75 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Foreground monitor service that stays subscribed to Visor status + assistant turns,
- * syncs updates to Wear OS, records last-seen GPS on disconnect, and fires phone + watch
- * left-behind alerts after a configurable debounce outside configured Safe Zones.
+ * Long-lived phone service. Holds one Visor connection and:
+ * - syncs glasses status, assistant turns and paired glasses to the watch,
+ * - captures a last-seen GPS fix the moment the glasses disconnect and fires debounced
+ *   left-behind alerts on phone + watch,
+ * - runs session commands from the watch (Live AI, wrist questions, viewfinder, pair switching).
+ *
+ * Uses the `connectedDevice` foreground-service type (plus `location` when allowed): `dataSync`
+ * is capped at 6 h/day on Android 15+, which would silently end all-day monitoring.
  */
 class VisorMonitorService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var monitorJob: Job? = null
     private var debounceJob: Job? = null
+    private var viewfinderJob: Job? = null
+    private var liveAi: LiveAiSession? = null
 
-    @Volatile
-    private var wasConnected = false
-
-    @Volatile
-    private var lastPosture = "unknown"
-
-    @Volatile
-    private var lastGlassesName = "Visor Glasses"
-
-    @Volatile
-    private var lastBattery: Int? = null
-
-    @Volatile
-    private var lastStatus: GlassesStatus? = null
+    @Volatile private var visor: Visor? = null
+    @Volatile private var scopes: Set<Scope> = emptySet()
+    @Volatile private var wasConnected = false
+    @Volatile private var lastPosture = "unknown"
+    @Volatile private var lastGlassesName = "Visor Glasses"
+    @Volatile private var lastBattery: Int? = null
+    @Volatile private var lastStatus: GlassesStatus? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            LeftBehindPrefs.setMonitorEnabled(this, false)
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val notif = PhoneNotifications.buildMonitorNotification(this, "Connecting to Visor...")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                PhoneNotifications.MONITOR_NOTIF_ID,
-                notif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(PhoneNotifications.MONITOR_NOTIF_ID, notif)
-        }
-
+        val fromBackground = intent?.getBooleanExtra(EXTRA_FROM_BACKGROUND, false) ?: true
+        startForeground(
+            PhoneNotifications.MONITOR_NOTIF_ID,
+            PhoneNotifications.buildMonitorNotification(this, "Connecting to Visor..."),
+            foregroundTypes(fromBackground),
+        )
         _running.value = true
         if (monitorJob?.isActive != true) {
             monitorJob = serviceScope.launch { runMonitorLoop() }
         }
+
+        if (intent?.action == ACTION_COMMAND) {
+            val path = intent.getStringExtra(EXTRA_PATH).orEmpty()
+            val payload = intent.getByteArrayExtra(EXTRA_PAYLOAD) ?: ByteArray(0)
+            serviceScope.launch { handleSessionCommand(path, payload) }
+        }
         return START_STICKY
     }
+
+    /** `location` can only be claimed while location is granted and the start came from the foreground. */
+    private fun foregroundTypes(fromBackground: Boolean): Int {
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val hasLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (hasLocation && !fromBackground) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        return types
+    }
+
+    // region Visor connection loop
 
     private suspend fun runMonitorLoop() {
         while (serviceScope.isActive) {
@@ -89,144 +112,131 @@ class VisorMonitorService : Service() {
                 continue
             }
 
-            var visor: Visor? = null
+            var conn: Visor? = null
             try {
-                visor = withTimeout(15_000L) { Visor.connect(this@VisorMonitorService) }
-                val scopes = visor.scopes()
-                val hasState = Scope.STATE in scopes
-                val hasCamera = Scope.CAMERA in scopes
-                val hasConversations = Scope.CONVERSATIONS in scopes
-
-                if (!hasState) {
+                conn = withTimeout(15_000L) { Visor.connect(this@VisorMonitorService) }
+                val held = conn.scopes()
+                scopes = held
+                visor = conn
+                if (Scope.STATE !in held) {
                     PhoneNotifications.updateMonitor(this, "Grant State scope in Visor Wear")
                     delay(10_000L)
                     continue
                 }
+                val granted = Scope.CAMERA in held
 
                 coroutineScope {
                     launch {
-                        visor.glasses.status.collect { status ->
-                            handleStatusUpdate(status, scopesGranted = hasState && hasCamera)
-                        }
+                        conn.glasses.status.collect { handleStatusUpdate(it, granted) }
                     }
-
-                    if (hasConversations) {
+                    if (Scope.CONVERSATIONS in held) {
                         launch {
                             runCatching {
-                                visor.assistant.turns.collect { turn ->
-                                    if (turn.answer.isNotBlank()) {
-                                        LeftBehindPrefs.saveLastAssistantTurn(
-                                            this@VisorMonitorService,
-                                            turn.question,
-                                            turn.answer,
-                                        )
-                                        VisorStatePublisher.publish(
-                                            this@VisorMonitorService,
-                                            VisorStatePublisher.toSnapshot(
-                                                context = this@VisorMonitorService,
-                                                installed = true,
-                                                scopesGranted = hasState && hasCamera,
-                                                status = lastStatus,
-                                                message = "Assistant updated",
-                                            ),
+                                conn.assistant.turns.collect { turn ->
+                                    if (turn.answer.isNotBlank()) recordTurn(turn.question, turn.answer, "Assistant updated")
+                                }
+                            }
+                        }
+                    }
+                    if (Scope.PAIRS in held) {
+                        launch {
+                            runCatching {
+                                conn.glasses.pairs.collect { list ->
+                                    PhoneRuntimeState.pairs.value = list.map {
+                                        PairInfo(
+                                            serial = it.serial,
+                                            name = it.name,
+                                            active = it.active,
+                                            battery = it.battery,
+                                            caseBattery = it.caseBattery,
+                                            lastSeenMs = it.lastSeen,
                                         )
                                     }
+                                    publish("Pairs updated")
                                 }
                             }
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException && !serviceScope.isActive) throw e
                 PhoneNotifications.updateMonitor(this, "Reconnecting to Visor...")
             } finally {
-                runCatching { visor?.close() }
+                visor = null
+                stopLiveAi(announce = false)
+                runCatching { conn?.close() }
             }
-
             delay(5_000L)
         }
     }
 
-    private suspend fun handleStatusUpdate(status: GlassesStatus, scopesGranted: Boolean) {
-        lastStatus = status
-        status.name?.takeIf { it.isNotBlank() }?.let { lastGlassesName = it }
-        status.battery?.let { lastBattery = it }
-
-        val posture = derivePosture(status)
-        if (status.link.id == "connected") {
-            lastPosture = posture
-            wasConnected = true
-            debounceJob?.cancel()
-            debounceJob = null
-            PhoneNotifications.cancelLeftBehind(this)
-        } else if (status.link.id == "disconnected" && wasConnected) {
-            wasConnected = false
-            scheduleLeftBehindCheck(scopesGranted)
-        }
-
-        val batteryLabel = status.battery?.let { "$it%" } ?: "--"
-        PhoneNotifications.updateMonitor(
-            this,
-            "$lastGlassesName • ${status.link.id} • $batteryLabel",
-        )
-
+    private suspend fun publish(message: String) {
         runCatching {
             VisorStatePublisher.publish(
                 this,
                 VisorStatePublisher.toSnapshot(
                     context = this,
                     installed = true,
-                    scopesGranted = scopesGranted,
-                    status = status,
-                    message = "Synced (${status.link.id})",
+                    scopesGranted = Scope.STATE in scopes && Scope.CAMERA in scopes,
+                    status = lastStatus,
+                    message = message,
                 ),
             )
         }
+        PhoneRuntimeState.lastEvent.value = message
     }
 
-    private fun scheduleLeftBehindCheck(scopesGranted: Boolean) {
+    private suspend fun recordTurn(question: String, answer: String, message: String) {
+        LeftBehindPrefs.saveLastAssistantTurn(this, question, answer)
+        publish(message)
+    }
+
+    // endregion
+
+    // region Left-behind detection
+
+    private suspend fun handleStatusUpdate(status: GlassesStatus, scopesGranted: Boolean) {
+        lastStatus = status
+        status.name?.takeIf { it.isNotBlank() }?.let { lastGlassesName = it }
+        status.battery?.let { lastBattery = it }
+
+        if (status.link.id == "connected") {
+            lastPosture = derivePosture(status)
+            wasConnected = true
+            debounceJob?.cancel()
+            debounceJob = null
+            PhoneNotifications.cancelLeftBehind(this)
+        } else if (status.link.id == "disconnected" && wasConnected) {
+            wasConnected = false
+            // Grab the fix now, while the phone is still where the glasses were last in range.
+            val fix = serviceScope.async { readLocationNow() }
+            scheduleLeftBehindCheck(scopesGranted, fix)
+        }
+
+        val batteryLabel = status.battery?.let { "$it%" } ?: "--"
+        PhoneNotifications.updateMonitor(this, "$lastGlassesName • ${status.link.id} • $batteryLabel")
+        publish("Synced (${status.link.id})")
+    }
+
+    private fun scheduleLeftBehindCheck(scopesGranted: Boolean, fix: Deferred<Location?>) {
         debounceJob?.cancel()
         val capturedName = lastGlassesName
         val capturedPosture = lastPosture
         val capturedBattery = lastBattery
 
         debounceJob = serviceScope.launch {
-            val debounceSec = LeftBehindPrefs.getDebounceSeconds(this@VisorMonitorService)
-            delay(debounceSec * 1_000L)
-
+            delay(LeftBehindPrefs.getDebounceSeconds(this@VisorMonitorService) * 1_000L)
             if (lastStatus?.link?.id == "connected") return@launch
 
-            val loc = readLastLocation()
+            val loc = fix.await()
             val now = System.currentTimeMillis()
-            LeftBehindPrefs.saveLastSeen(
-                context = this@VisorMonitorService,
-                lat = loc?.latitude,
-                lon = loc?.longitude,
-                atMs = now,
-                posture = capturedPosture,
-            )
-
-            runCatching {
-                VisorStatePublisher.publish(
-                    this@VisorMonitorService,
-                    VisorStatePublisher.toSnapshot(
-                        context = this@VisorMonitorService,
-                        installed = true,
-                        scopesGranted = scopesGranted,
-                        status = lastStatus,
-                        message = "Disconnected ($capturedPosture)",
-                    ),
-                )
-            }
+            LeftBehindPrefs.saveLastSeen(this@VisorMonitorService, loc?.latitude, loc?.longitude, now, capturedPosture)
+            publish("Disconnected ($capturedPosture)")
 
             val alertsOn = LeftBehindPrefs.isAlertsEnabled(this@VisorMonitorService)
-            val inSafeZone = loc != null && LeftBehindPrefs.isInSafeZone(
-                this@VisorMonitorService,
-                loc.latitude,
-                loc.longitude,
-            )
-
+            val inSafeZone = loc != null && LeftBehindPrefs.isInSafeZone(this@VisorMonitorService, loc.latitude, loc.longitude)
             if (alertsOn && !inSafeZone) {
-                val alert = com.logix727.visorwear.shared.LeftBehindAlert(
+                val alert = LeftBehindAlert(
                     glassesName = capturedName,
                     posture = capturedPosture,
                     disconnectedAtMs = now,
@@ -235,52 +245,219 @@ class VisorMonitorService : Service() {
                     battery = capturedBattery,
                 )
                 PhoneNotifications.showLeftBehind(this@VisorMonitorService, alert)
-                runCatching {
-                    VisorStatePublisher.sendLeftBehindAlert(this@VisorMonitorService, alert)
-                }
+                runCatching { VisorStatePublisher.sendLeftBehindAlert(this@VisorMonitorService, alert) }
             }
         }
     }
 
     private fun derivePosture(s: GlassesStatus): String = when {
-        s.caseBattery != null || s.charging == true -> "in case"
+        s.charging == true -> "in case"
         s.folded == true -> "folded"
         s.worn == true -> "worn"
         else -> "unfolded"
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun readLastLocation(): Location? {
+    private suspend fun readLocationNow(): Location? {
         val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!fine && !coarse) return null
-        return runCatching {
-            LocationServices.getFusedLocationProviderClient(this).lastLocation.await()
-        }.getOrNull()
+        val client = LocationServices.getFusedLocationProviderClient(this)
+        val cts = CancellationTokenSource()
+        val current = withTimeoutOrNull(12_000L) {
+            runCatching {
+                client.getCurrentLocation(
+                    if (fine) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                    cts.token,
+                ).await()
+            }.getOrNull()
+        }
+        if (current == null) cts.cancel()
+        return current ?: runCatching { client.lastLocation.await() }.getOrNull()
     }
+
+    // endregion
+
+    // region Session commands from the watch / phone UI
+
+    private suspend fun handleSessionCommand(path: String, payload: ByteArray) {
+        val v = visor ?: withTimeoutOrNull(15_000L) {
+            while (visor == null) delay(250)
+            visor
+        }
+        if (v == null) {
+            publish("Visor not connected")
+            return
+        }
+        val held = scopes
+        when (path) {
+            WearPaths.CMD_LIVE_AI_TOGGLE ->
+                if (PhoneRuntimeState.liveAiActive.value) stopLiveAi(announce = true) else startLiveAi(v, held)
+            WearPaths.CMD_LIVE_AI_START -> if (!PhoneRuntimeState.liveAiActive.value) startLiveAi(v, held)
+            WearPaths.CMD_LIVE_AI_STOP -> stopLiveAi(announce = true)
+            WearPaths.CMD_ASK, WearPaths.CMD_ASK_VISION -> ask(v, held, String(payload, Charsets.UTF_8), path == WearPaths.CMD_ASK_VISION)
+            WearPaths.CMD_VIEWFINDER_START -> startViewfinder(v, held)
+            WearPaths.CMD_VIEWFINDER_STOP -> stopViewfinder("Viewfinder stopped")
+            WearPaths.CMD_SELECT_PAIR -> {
+                if (Scope.PAIRS !in held) {
+                    publish("Grant Pairs scope in phone app")
+                } else {
+                    val serial = String(payload, Charsets.UTF_8)
+                    runCatching { v.glasses.select(serial) }
+                        .onSuccess { publish("Switched to ${it.name ?: serial}") }
+                        .onFailure { publish("Switch failed: ${it.message}") }
+                }
+            }
+        }
+    }
+
+    private suspend fun startLiveAi(v: Visor, held: Set<Scope>) {
+        val missing = listOf(Scope.MICROPHONE, Scope.VOICE).filter { it !in held }
+        if (missing.isNotEmpty()) {
+            publish("Live AI needs ${missing.joinToString { it.id }} scope")
+            return
+        }
+        val config = AssistantPrefs.load(this)
+        if (!config.isUsable) {
+            publish("Set an AI key in the phone app first")
+            return
+        }
+        val session = LiveAiSession(
+            context = this,
+            visor = v,
+            config = config,
+            useCamera = Scope.CAMERA in held,
+            scope = serviceScope,
+            onTurn = { q, a -> recordTurn(q, a, "Live AI answered") },
+            onEnded = { reason ->
+                liveAi = null
+                PhoneRuntimeState.liveAiActive.value = false
+                publish(reason)
+            },
+        )
+        liveAi = session
+        PhoneRuntimeState.liveAiActive.value = true
+        session.start()
+        publish("Live AI on — just talk")
+    }
+
+    private suspend fun stopLiveAi(announce: Boolean) {
+        val session = liveAi ?: return
+        liveAi = null
+        session.stop(announce)
+        PhoneRuntimeState.liveAiActive.value = false
+        publish("Live AI off")
+    }
+
+    private suspend fun ask(v: Visor, held: Set<Scope>, question: String, withVision: Boolean) {
+        if (question.isBlank()) return
+        val config = AssistantPrefs.load(this)
+        if (!config.isUsable) {
+            publish("Set an AI key in the phone app first")
+            return
+        }
+        publish("Thinking…")
+        val jpeg = if (withVision && Scope.CAMERA in held) FrameGrabber.grab(this, v, maxSide = 768) else null
+        val answer = runCatching {
+            withContext(Dispatchers.IO) { AiClient(config).ask(question, jpeg) }
+        }.getOrElse {
+            publish("AI error: ${it.message}")
+            return
+        }
+        if (Scope.VOICE in held && lastStatus?.link?.id == "connected") {
+            runCatching { v.voice.speak(answer) }
+        }
+        recordTurn(question, answer, "Answered")
+    }
+
+    private suspend fun startViewfinder(v: Visor, held: Set<Scope>) {
+        if (Scope.CAMERA !in held) {
+            publish("Grant Camera scope in phone app")
+            return
+        }
+        viewfinderJob?.cancel()
+        PhoneRuntimeState.viewfinderActive.value = true
+        publish("Viewfinder on")
+        viewfinderJob = serviceScope.launch {
+            val deadline = System.currentTimeMillis() + VIEWFINDER_MAX_MS
+            var failures = 0
+            while (isActive && System.currentTimeMillis() < deadline && failures < 5) {
+                val started = System.currentTimeMillis()
+                val frame = FrameGrabber.grab(this@VisorMonitorService, v, maxSide = 320, quality = 55)
+                if (frame == null) {
+                    failures++
+                } else {
+                    failures = 0
+                    val sent = VisorStatePublisher.sendToWatches(this@VisorMonitorService, WearPaths.VIEWFINDER_FRAME, frame)
+                    if (sent == 0) break
+                }
+                delay((VIEWFINDER_INTERVAL_MS - (System.currentTimeMillis() - started)).coerceAtLeast(50))
+            }
+            stopViewfinder(if (failures >= 5) "Viewfinder: camera unavailable" else "Viewfinder ended")
+        }
+    }
+
+    private suspend fun stopViewfinder(message: String) {
+        val job = viewfinderJob
+        viewfinderJob = null
+        if (job != null && job != kotlin.coroutines.coroutineContext[Job]) job.cancel()
+        if (PhoneRuntimeState.viewfinderActive.value) {
+            PhoneRuntimeState.viewfinderActive.value = false
+            runCatching { VisorStatePublisher.sendToWatches(this, WearPaths.VIEWFINDER_ENDED, ByteArray(0)) }
+            publish(message)
+        }
+    }
+
+    // endregion
 
     override fun onDestroy() {
         _running.value = false
+        PhoneRuntimeState.liveAiActive.value = false
+        PhoneRuntimeState.viewfinderActive.value = false
+        liveAi?.stopNow()
         debounceJob?.cancel()
+        viewfinderJob?.cancel()
         monitorJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Should not happen for connectedDevice, but never let the system ANR us.
+        stopSelf()
+    }
+
     companion object {
         private const val ACTION_STOP = "com.logix727.visorwear.phone.STOP_MONITOR"
+        private const val ACTION_COMMAND = "com.logix727.visorwear.phone.COMMAND"
+        private const val EXTRA_PATH = "path"
+        private const val EXTRA_PAYLOAD = "payload"
+        private const val EXTRA_FROM_BACKGROUND = "from_background"
+        private const val VIEWFINDER_MAX_MS = 90_000L
+        private const val VIEWFINDER_INTERVAL_MS = 700L
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running.asStateFlow()
 
-        fun start(context: Context) {
+        fun start(context: Context, fromBackground: Boolean = false) {
+            LeftBehindPrefs.setMonitorEnabled(context, true)
             val intent = Intent(context, VisorMonitorService::class.java)
+                .putExtra(EXTRA_FROM_BACKGROUND, fromBackground)
             context.startForegroundService(intent)
         }
 
+        /** Hands a long-running watch command to the service, starting it if needed. */
+        fun command(context: Context, path: String, payload: ByteArray, fromBackground: Boolean) {
+            val intent = Intent(context, VisorMonitorService::class.java)
+                .setAction(ACTION_COMMAND)
+                .putExtra(EXTRA_PATH, path)
+                .putExtra(EXTRA_PAYLOAD, payload)
+                .putExtra(EXTRA_FROM_BACKGROUND, fromBackground)
+            if (_running.value) context.startService(intent) else context.startForegroundService(intent)
+        }
+
         fun stop(context: Context) {
-            val intent = Intent(context, VisorMonitorService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            context.startService(Intent(context, VisorMonitorService::class.java).setAction(ACTION_STOP))
         }
     }
 }

@@ -16,6 +16,7 @@ internal data class PersistedExtras(
 internal object LeftBehindPrefs {
     private const val PREFS = "visor_wear_prefs"
     private const val KEY_ALERTS_ENABLED = "alerts_enabled"
+    private const val KEY_MONITOR_ENABLED = "monitor_enabled"
     private const val KEY_DEBOUNCE_SEC = "debounce_sec"
     private const val KEY_SAFE_LAT = "safe_lat"
     private const val KEY_SAFE_LON = "safe_lon"
@@ -38,6 +39,13 @@ internal object LeftBehindPrefs {
 
     fun setAlertsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ALERTS_ENABLED, enabled).apply()
+    }
+
+    fun isMonitorEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MONITOR_ENABLED, false)
+
+    fun setMonitorEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MONITOR_ENABLED, enabled).apply()
     }
 
     fun getDebounceSeconds(context: Context): Int =

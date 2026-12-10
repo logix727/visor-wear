@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -100,14 +101,38 @@ private fun VisorWearScreen(activity: ComponentActivity) {
         WearCommandSender.send(activity, WearPaths.CMD_SYNC)
     }
 
-    fun trigger(path: String, pendingText: String) {
+    fun trigger(path: String, pendingText: String, payload: ByteArray = ByteArray(0)) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         busyMessage = pendingText
         scope.launch {
-            WearCommandSender.send(activity, path)
+            WearCommandSender.send(activity, path, payload)
                 .onSuccess { busyMessage = null }
                 .onFailure { busyMessage = it.message ?: "Phone unreachable" }
         }
+    }
+
+    // Wrist prompt: dictate on the watch, answered by the phone's AI and spoken on the glasses.
+    var askWithVision by remember { mutableStateOf(false) }
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!text.isNullOrBlank()) {
+            trigger(
+                if (askWithVision) WearPaths.CMD_ASK_VISION else WearPaths.CMD_ASK,
+                "Asking: $text",
+                text.toByteArray(Charsets.UTF_8),
+            )
+        }
+    }
+
+    fun dictate(vision: Boolean) {
+        askWithVision = vision
+        runCatching {
+            speech.launch(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, if (vision) "Ask about what you see" else "Ask anything"),
+            )
+        }.onFailure { busyMessage = "No speech input on watch" }
     }
 
     AppScaffold(timeText = { TimeText() }) {
@@ -209,6 +234,82 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                 }
 
                 item {
+                    Button(
+                        onClick = {
+                            trigger(
+                                WearPaths.CMD_LIVE_AI_TOGGLE,
+                                if (snap.liveAiActive) "Stopping Live AI..." else "Starting Live AI...",
+                            )
+                        },
+                        colors = if (snap.liveAiActive) {
+                            ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (snap.liveAiActive) "Stop Live AI" else "Start Live AI",
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                item {
+                    FilledTonalButton(onClick = { dictate(vision = false) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Ask (voice)", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+
+                item {
+                    FilledTonalButton(onClick = { dictate(vision = true) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Ask About View", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+
+                item {
+                    FilledTonalButton(
+                        onClick = { activity.startActivity(Intent(activity, ViewfinderActivity::class.java)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Viewfinder", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+
+                if (snap.pairs.size > 1) {
+                    item {
+                        Text(
+                            "Switch glasses",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    snap.pairs.forEach { pair ->
+                        item {
+                            FilledTonalButton(
+                                onClick = {
+                                    if (!pair.active) {
+                                        trigger(WearPaths.CMD_SELECT_PAIR, "Switching...", pair.serial.toByteArray(Charsets.UTF_8))
+                                    }
+                                },
+                                colors = if (pair.active) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = (pair.name ?: pair.serial) + (pair.battery?.let { " $it%" } ?: "") +
+                                        if (pair.active) " ✓" else "",
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
                     FilledTonalButton(
                         onClick = { trigger(WearPaths.CMD_RING_GLASSES, "Ringing glasses...") },
                         modifier = Modifier.fillMaxWidth(),
@@ -268,6 +369,15 @@ private fun VisorWearScreen(activity: ComponentActivity) {
                                 )
                             }
                         }
+                    }
+                }
+
+                item {
+                    FilledTonalButton(
+                        onClick = { activity.startActivity(Intent(activity, StandaloneActivity::class.java)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Standalone (LTE)", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                     }
                 }
 

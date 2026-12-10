@@ -23,6 +23,29 @@ class VisorBridgeService : WearableListenerService() {
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         val path = messageEvent.path
+        if (path in WearPaths.SESSION_COMMANDS) {
+            // Long-running work lives in the monitor service, which owns the Visor connection.
+            val started = runCatching {
+                VisorMonitorService.command(this, path, messageEvent.data ?: ByteArray(0), fromBackground = true)
+            }
+            if (started.isFailure) {
+                scope.launch {
+                    runCatching {
+                        VisorStatePublisher.publish(
+                            this@VisorBridgeService,
+                            VisorStatePublisher.toSnapshot(
+                                context = this@VisorBridgeService,
+                                installed = Visor.isInstalled(this@VisorBridgeService),
+                                scopesGranted = false,
+                                status = null,
+                                message = "Open Visor Wear on the phone and tap Start Monitor",
+                            ),
+                        )
+                    }
+                }
+            }
+            return
+        }
         scope.launch {
             handleCommand(path)
         }
