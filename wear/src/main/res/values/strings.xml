@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Visor</string>
+    <string name="tile_label">Visor Glasses</string>
+    <string name="tile_description">Glasses battery and quick camera controls</string>
+    <string name="complication_label">Glasses Battery</string>
+</resources>
