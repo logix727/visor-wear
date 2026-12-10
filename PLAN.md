@@ -19,6 +19,7 @@ _Last updated: 2026-12-10. Code for v0.1 – v0.5 is built (`:shared:test`, debu
 | **v0.7.0** | Watch radar (no phone needed), "Live AI on / recording" chip on the watch face, Expressive connected buttons, phone title-bar and connect-error fixes | Built, on devices | Pending |
 | **v0.7.1** | Fixes from the hardware test: ring via one connection + max volume, live-stream viewfinder, auto LTE Ask, smarter radar, Find tile, activity log | Built | Pending |
 | **v0.7.2** | Glasses and case battery as the tile headline | Built | Pending |
+| **v0.8.7** | Alarm fixes: it rang at home because the background monitor had no location (a watch-started service dropped location access) and the no-location fallback rang anyway. Now location access stays, the app asks for "Allow all the time", there is never an alarm without a fix, and it's faster (starts at disconnect, checks every 10 s, 50 m) | Built, installed | Pending |
 | **v0.8.6** | **AI fixed** (Gemini now uses Google's native API, as Visor does; a leftover OpenAI address from the Visor backup was sending your Google key to OpenAI → 401), **Ask listens on the glasses**, Ring adds an instant glasses chime, Glasses light really switches off and Photo ends it first, Live AI back on the tile, edge button opens the watch app; removed: watch Gemini chat, phone-light toggles, watch viewfinder, Find tile | Built, AI verified on phone | Pending |
 | **v0.8.4** | **One adaptive tile** (awake: Photo/Video/Ask/Light/Ring; asleep: Radar/Phone light/Ask/Retry; alarm: Silence), **Glasses light** (LED via a 30 s clip), Find tile removed, edge button opens the phone app, watch screen flashlight removed | Built, installed | Pending |
 | **v0.8.3** | **Flashlight** (watch screen light, phone torch from app + watch), **new 2×2 tile** (Photo, Video, Ask, Light), Ask opens voice instantly, faster watch taps, Ring speaks immediately and ignores repeat taps, Live AI starts listening at once and stops waiting on a broken camera | Built, installed | Pending |
@@ -172,6 +173,19 @@ What you reported, what was actually wrong, and what changed:
 - **Glasses light:** the LED lights only during capture (privacy rule, no LED command in the protocol), so Light records a clip of up to 30 s. It works through the phone or the watch's direct link.
 - **Ring** shows only while the glasses are awake: closed glasses can't hear it.
 - **Phone app** button on the tile edge opens the phone app via `RemoteActivityHelper` (`visorwear://open`).
+
+## v0.8.7 — Alarm: no false alarms at home, faster when you leave (built)
+- **What went wrong (17:40 test):** the glasses disconnected and the monitor had no location. The monitor runs in the background, so it needs location "Allow all the time"; also, each watch command restarted it without the location type. With no fix it fell back to alerting, and that fallback set off the watch's full alarm while you were at home.
+- **Fix:**
+  - the service keeps the location type once it has it
+  - Find my glasses has an "Allow location all the time" button
+  - with no fix there is only a silent note, never an alarm
+- **Faster:**
+  - watching starts at the disconnect (no 30 s wait)
+  - location is checked every 10 s for the first 10 min
+  - the alarm goes off at 50 m: two readings in a row, with the bar raised when GPS is fuzzy indoors
+
+  Expect the alarm about 20 s after you pass 50 m.
 
 ## v0.8.6 — Fixes from testing v0.8.4 (built)
 - **AI never worked:**

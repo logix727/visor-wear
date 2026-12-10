@@ -98,11 +98,19 @@ class VisorMonitorService : Service() {
     }
 
     /** `location` can only be claimed while location is granted and the start came from the foreground. */
+    @Volatile private var hasLocationType = false
+
     private fun foregroundTypes(fromBackground: Boolean): Int {
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         val hasLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (hasLocation && !fromBackground) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        // Location from the background needs "Allow all the time". Once the service holds the location type,
+        // keep it: a later start from a watch command used to drop it, leaving the alarm without a fix.
+        val background = checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (hasLocation && (!fromBackground || background || hasLocationType)) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        }
+        hasLocationType = types and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION != 0
         return types
     }
 
@@ -247,10 +255,9 @@ class VisorMonitorService : Service() {
         val capturedBattery = lastBattery
 
         debounceJob = serviceScope.launch {
-            delay(LeftBehindPrefs.getDebounceSeconds(this@VisorMonitorService) * 1_000L)
-            if (lastStatus?.link?.id == "connected") return@launch
-
+            // No waiting: the fix taken at the disconnect is the reference, and walking away is what alarms.
             val loc = fix.await()
+            if (lastStatus?.link?.id == "connected") return@launch
             val now = System.currentTimeMillis()
             LeftBehindPrefs.saveLastSeen(this@VisorMonitorService, loc?.latitude, loc?.longitude, now, capturedPosture)
             publish("Disconnected ($capturedPosture)")
@@ -269,9 +276,9 @@ class VisorMonitorService : Service() {
                 EventLog.add(this@VisorMonitorService, "Watching for walk-away (±${loc.accuracy.toInt()} m)")
                 watchWalkAway(loc, alert)
             } else {
-                // No location: fall back to a plain heads-up so you still hear about it.
-                PhoneNotifications.showLeftBehind(this@VisorMonitorService, alert)
-                runCatching { VisorStatePublisher.sendLeftBehindAlert(this@VisorMonitorService, alert) }
+                // No location means we can't tell home from away, so never ring: a quiet note only.
+                EventLog.add(this@VisorMonitorService, "No location fix — can't watch for walk-away")
+                PhoneNotifications.showLeftBehind(this@VisorMonitorService, alert, quiet = true)
             }
         }
     }
@@ -331,12 +338,14 @@ class VisorMonitorService : Service() {
             val started = System.currentTimeMillis()
             var strikes = 0
             while (isActive && System.currentTimeMillis() - started < WALK_AWAY_WATCH_MS) {
-                // Every 30 s for the first half hour, then every 2 min (battery).
-                delay(if (System.currentTimeMillis() - started < 30 * 60_000L) 30_000L else 120_000L)
+                // Every 10 s for 10 min (you notice within a few steps), then every 30 s, then every 2 min.
+                val elapsed = System.currentTimeMillis() - started
+                delay(if (elapsed < 10 * 60_000L) 10_000L else if (elapsed < 30 * 60_000L) 30_000L else 120_000L)
                 if (lastStatus?.link?.id == "connected") return@launch
                 val here = readLocationNow() ?: continue
                 val distance = origin.distanceTo(here)
-                val needed = (origin.accuracy + here.accuracy + 30f).coerceIn(WALK_AWAY_METERS, 250f)
+                // Indoor GPS wanders, so the bar rises with the reported accuracy of both fixes.
+                val needed = (origin.accuracy + here.accuracy + 20f).coerceIn(WALK_AWAY_METERS, 200f)
                 strikes = if (distance > needed) strikes + 1 else 0
                 if (strikes >= 2) {
                     EventLog.add(this@VisorMonitorService, "Walked ${distance.toInt()} m away — alarm")
@@ -627,7 +636,7 @@ class VisorMonitorService : Service() {
         private const val EXTRA_PAYLOAD = "payload"
         private const val EXTRA_FROM_BACKGROUND = "from_background"
         private const val VIEWFINDER_MAX_MS = 90_000L
-        private const val WALK_AWAY_METERS = 80f
+        private const val WALK_AWAY_METERS = 50f
         private const val GLASSES_LIGHT_MS = 30_000L
         private const val WALK_AWAY_WATCH_MS = 3 * 60 * 60_000L
         private const val VIEWFINDER_INTERVAL_MS = 400L

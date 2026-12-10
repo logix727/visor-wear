@@ -274,6 +274,13 @@ private fun PhoneScreen(activity: ComponentActivity) {
         }
     }
 
+    val askBackgroundLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        message = if (ok) "Alarm can use location" else "Pick \"Allow all the time\" in Location so the alarm works"
+        if (ok) VisorMonitorService.start(activity)
+    }
+    val askLocationForAlarm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        message = if (r.values.any { it }) "Now tap the button again for \"all the time\"" else "Location permission denied"
+    }
     val askLocationForSafeZone = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result -> if (result.values.any { it }) saveSafeZoneHere() else message = "Location permission denied" }
@@ -610,6 +617,18 @@ private fun PhoneScreen(activity: ComponentActivity) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!activity.granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+                FilledTonalButton(
+                    onClick = {
+                        if (activity.granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+                            askBackgroundLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        } else {
+                            askLocationForAlarm.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Allow location \"all the time\" (the alarm needs it)") }
+            }
             val nm = activity.getSystemService(android.app.NotificationManager::class.java)
             if (Build.VERSION.SDK_INT >= 34 && nm?.canUseFullScreenIntent() == false) {
                 TextButton(onClick = {

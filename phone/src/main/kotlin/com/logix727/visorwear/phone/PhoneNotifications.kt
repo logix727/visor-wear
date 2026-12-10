@@ -60,7 +60,7 @@ internal object PhoneNotifications {
         nm.notify(MONITOR_NOTIF_ID, buildMonitorNotification(context, text))
     }
 
-    fun showLeftBehind(context: Context, alert: LeftBehindAlert) {
+    fun showLeftBehind(context: Context, alert: LeftBehindAlert, quiet: Boolean = false) {
         ensureChannels(context)
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val openIntent = PendingIntent.getActivity(
@@ -71,7 +71,8 @@ internal object PhoneNotifications {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = Notification.Builder(context, LEFT_BEHIND_CHANNEL_ID)
+        // Quiet: the silent monitor channel, so a note without a location never makes a sound.
+        val builder = Notification.Builder(context, if (quiet) MONITOR_CHANNEL_ID else LEFT_BEHIND_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Glasses left behind?")
             .setContentText("${alert.glassesName} disconnected (${alert.posture})")
@@ -87,7 +88,8 @@ internal object PhoneNotifications {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             builder.addAction(
-                Notification.Action.Builder(null, "Open Map", mapIntent).build(),
+                Notification.Action.Builder(null, "Open Map", mapIntent)
+            .build(),
             )
         }
 
